@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import threading
 import unittest
 import urllib.error
@@ -18,6 +19,9 @@ from app.worker_server import (
 )
 from app.llm import OllamaClient
 from app.hybrid import HybridWorkerClient
+
+
+QWEN35 = "qwen3.5:9b-q8_0"
 
 
 class CapturingLogger:
@@ -112,6 +116,38 @@ class WorkerLatencyTests(unittest.TestCase):
         self.assertIsInstance(values[3], bool)
         return values
 
+    def test_context_size_always_fits_xemai_prompt(self):
+        # Regression (2026-12-07): Ollama 0.40 loaded the model with its 4k
+        # default and rejected XemAi's ~3.4k-token instructions plus memories,
+        # tools and history with HTTP 400, so every reply fell back to the
+        # laptop. The worker must set a large enough context even when an
+        # older host sends none, and keep a context the host chose.
+        from app.llm import CONTEXT_TOKENS
+        from app.prompts import build_system_prompt
+
+        prompt = build_system_prompt({"name": "Owner", "personality_notes": "", "communication_preferences": ""},
+                                     [], feedback_rows=[], tool_status=[], assistant_name="XemAi")
+        self.assertGreater(CONTEXT_TOKENS, 4 * (len(prompt) // 4) // 2)  # far above the prompt itself
+        self.assertGreaterEqual(CONTEXT_TOKENS, 16384)
+        self.request({"model": "qwen3:8b", "messages": []})
+        self.assertEqual(self.ollama.requests[-1][1]["options"]["num_ctx"], CONTEXT_TOKENS)
+        self.request({"model": "qwen3:8b", "messages": [], "options": {"temperature": 0}})
+        self.assertEqual(self.ollama.requests[-1][1]["options"], {"temperature": 0, "num_ctx": CONTEXT_TOKENS})
+        self.request({"model": "qwen3:8b", "messages": [], "options": {"num_ctx": 32768}})
+        self.assertEqual(self.ollama.requests[-1][1]["options"]["num_ctx"], 32768)
+
+    def test_host_sends_context_size_on_every_chat(self):
+        from app.llm import CONTEXT_TOKENS
+
+        client = OllamaClient(base_url="http://localhost.invalid:11434", model="qwen3:8b",
+                              logger=logging.getLogger("ctx"))
+        captured = []
+        with patch.object(client, "_request", side_effect=lambda path, payload=None, timeout=600: captured.append(payload)
+                          or {"model": "qwen3:8b", "message": {"role": "assistant", "content": "ok"}}):
+            client.chat([{"role": "user", "content": "hi"}])
+            client.chat_raw([], json_mode=True)
+        self.assertTrue(all(p["options"]["num_ctx"] == CONTEXT_TOKENS for p in captured))
+
     def test_explicit_model_skips_running_discovery_and_preserves_request(self):
         sentinel = "private prompt must not appear in timing"
         status, data = self.request({"model": "qwen3:8b", "messages": [{"role": "user", "content": sentinel}], "stream": True})
@@ -142,7 +178,9 @@ class WorkerLatencyTests(unittest.TestCase):
         self.ollama.allow_running = True
         status, data = self.request({"messages": []})
         self.assertEqual(status, 200)
-        self.assertEqual(data["model"], "qwen3:1.7b")
+        # Owner-approved preference (2026-12-07): installed qwen3:8b wins over a
+        # merely running smaller model.
+        self.assertEqual(data["model"], "qwen3:8b")
         self.assertEqual(self.ollama.installed_calls, 1)
         self.assertEqual(self.ollama.running_calls, 1)
 
@@ -184,7 +222,7 @@ class WorkerLatencyTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             health = json.load(response)
         self.assertTrue(health["ok"])
-        self.assertEqual(health["recommended_model"], "qwen3:1.7b")
+        self.assertEqual(health["recommended_model"], "qwen3:8b")
         self.assertEqual(self.ollama.installed_calls, 1)
         self.assertEqual(self.ollama.running_calls, 1)
 
@@ -248,20 +286,30 @@ class Qwen35UpgradeTests(unittest.TestCase):
         candidates = OllamaClient._qwen_models(self.inventory())
         self.assertEqual(
             {item["name"] for item in candidates},
-            {"qwen3:8b", PREFERRED_EVERYDAY_MODEL},
+            {"qwen3:8b", QWEN35},
         )
 
-    def test_prefer_installed_9b_even_with_configured_old_8b(self):
+    def test_scoreboard_winner_qwen3_8b_preferred_and_owner_pin_overrides(self):
+        import tempfile
+        from app import worker_server
+
         installed = self.inventory()
         fake = SimpleNamespace(
-            model="qwen3:8b",
+            model=QWEN35,
             installed_models=lambda: installed,
-            running_models=lambda: [{"name": "qwen3:8b"}],
+            running_models=lambda: [{"name": QWEN35}],
         )
-        model, available, running = _recommended_model(fake)
-        self.assertEqual(model, PREFERRED_EVERYDAY_MODEL)
-        self.assertIn(PREFERRED_EVERYDAY_MODEL, available)
-        self.assertEqual(running, ["qwen3:8b"])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker_server, "DATA_DIR", Path(tmp)):
+            # Owner-approved default (2026-12-07): qwen3:8b beats the 9B even
+            # when the 9B is configured and already running.
+            self.assertEqual(PREFERRED_EVERYDAY_MODEL, "qwen3:8b")
+            self.assertEqual(_recommended_model(fake)[0], "qwen3:8b")
+            worker_server.set_everyday_pin(QWEN35)  # 'scoreboard use qwen3.5:9b-q8_0'
+            self.assertEqual(_recommended_model(fake)[0], QWEN35)
+            worker_server.set_everyday_pin("qwen3:99b")  # pinned but not installed: ignored
+            self.assertEqual(_recommended_model(fake)[0], "qwen3:8b")
+            worker_server.set_everyday_pin(None)  # 'scoreboard use default'
+            self.assertEqual(_recommended_model(fake)[0], "qwen3:8b")
 
     def test_keep_eight_b_until_nine_b_is_actually_installed(self):
         fake = SimpleNamespace(
@@ -271,12 +319,12 @@ class Qwen35UpgradeTests(unittest.TestCase):
         )
         model, available, _ = _recommended_model(fake)
         self.assertEqual(model, "qwen3:8b")
-        self.assertNotIn(PREFERRED_EVERYDAY_MODEL, available)
+        self.assertNotIn(QWEN35, available)
 
     def test_qwen35_chat_avoids_empty_thinking_only_responses(self):
         client = OllamaClient(
             base_url="http://localhost.invalid:11434",
-            model=PREFERRED_EVERYDAY_MODEL,
+            model=QWEN35,
             logger=logging.getLogger("qwen35.thinking"),
         )
         captured = []
@@ -300,7 +348,7 @@ class Qwen35UpgradeTests(unittest.TestCase):
     def test_qwen35_json_mode_and_tool_call_also_disable_thinking(self):
         client = OllamaClient(
             base_url="http://localhost.invalid:11434",
-            model=PREFERRED_EVERYDAY_MODEL,
+            model=QWEN35,
             logger=logging.getLogger("qwen35.tools"),
         )
         captured = []

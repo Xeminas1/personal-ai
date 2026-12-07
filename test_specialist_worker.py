@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import copy
 import json
+
+from app.llm import CONTEXT_TOKENS
 import logging
 import threading
 import time
@@ -158,7 +160,7 @@ class SpecialistWorkerTests(unittest.TestCase):
                     self.assertEqual(payload["model"], "qwen3:8b")
                     self.assertFalse(payload["think"])
                     self.assertFalse(payload["stream"])
-                    self.assertEqual(payload["options"], {"num_ctx": 8192, "num_predict": 512})
+                    self.assertEqual(payload["options"], {"num_ctx": CONTEXT_TOKENS, "num_predict": 512})
                     self.assertNotIn("tools", payload)
                     self.assertNotIn("keep_alive", payload)  # Keep the everyday model resident.
                     self.assertIn("untrusted", payload["messages"][0]["content"])
@@ -287,8 +289,10 @@ class SpecialistWorkerTests(unittest.TestCase):
             self.assertEqual(self.request(self.payload(model=name))[0], 400)
         self.client.installed.append("qwen3:4b")
         self.assertEqual(self.request(self.payload(model="qwen3:4b"))[0], 400)
-        # The configured model can be absent; a legitimate <=8B health fallback
-        # remains available without another running-model inventory request.
+        # With neither a preferred nor the configured model installed, a
+        # legitimate <=8B health fallback remains available without another
+        # running-model inventory request.
+        self.client.installed = [m for m in self.client.installed if m != "qwen3:8b"]
         self.client.model = "qwen3:missing"
         self.assertEqual(self.request(self.payload(model="qwen3:4b"))[1]["model"], "qwen3:4b")
 

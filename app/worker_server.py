@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .config import BASE_DIR, DATA_DIR, LOG_DIR, load_config
 from .support_http import handle_support_read
-from .llm import OllamaClient
+from .llm import CONTEXT_TOKENS, OllamaClient
 from .logging_setup import setup_logging
 from .secrets import (
     claim_hybrid_worker_pairing,
@@ -24,7 +24,7 @@ from .secrets import (
 )
 from .version import VERSION
 from .updater import is_newer_version
-from . import scoreboard, weight_training
+from . import model_choice, scoreboard, weight_training
 from .vision import VisionService, is_vision_model
 
 MAX_BODY = 8_000_000
@@ -34,7 +34,29 @@ SPECIALIST_MAX_OUTPUT = 6000
 
 # User-approved quality comparison: prefer this exact 9B Q8 build only when
 # already installed; never trigger a model download or replace old 8B data.
-PREFERRED_EVERYDAY_MODEL = "qwen3.5:9b-q8_0"
+# Owner-approved 2026-12-07 after the first scoreboard: qwen3:8b scored 96.3 vs
+# 86.7 for qwen3.5:9b-q8_0 (same plain prompt) and runs ~1.7x faster. Earlier
+# entries win when installed; the owner can pin any installed Qwen model with
+# 'scoreboard use <model>' and undo it with 'scoreboard use default'.
+EVERYDAY_PREFERENCE = ("qwen3:8b", "qwen3.5:9b-q8_0")
+PREFERRED_EVERYDAY_MODEL = EVERYDAY_PREFERENCE[0]
+
+
+def pinned_everyday_model() -> str:
+    return model_choice.pinned(DATA_DIR)
+
+
+def set_everyday_pin(model: str | None) -> None:
+    model_choice.set_pin(DATA_DIR, model)
+
+
+def _everyday_choice(names: list[str]) -> str:
+    """Pinned model if installed, else the first installed preference, else ''."""
+    lowered = {n.lower().removesuffix(":latest"): n for n in names}
+    pin = pinned_everyday_model().lower().removesuffix(":latest")
+    if pin and pin in lowered:
+        return lowered[pin]
+    return next((lowered[p] for p in EVERYDAY_PREFERENCE if p in lowered), "")
 
 
 def _model_name(item: dict) -> str:
@@ -89,13 +111,10 @@ def _recommended_model(client: OllamaClient, *, allow_tuned: bool = True) -> tup
     installed = [item for item in installed if not weight_training.is_tuned_model(_model_name(item))]
     running = [item for item in running if not weight_training.is_tuned_model(_model_name(item))]
 
-    # Prefer the explicitly selected Qwen3.5 9B Q8 once Ollama has it.
-    # With no 9B installed, retain the existing configured/running 8B model.
-    # This avoids a forced download or broken worker after the software update.
-    selected = next(
-        (item for item in installed
-         if _model_name(item).lower() == PREFERRED_EVERYDAY_MODEL), None
-    )
+    # Owner pin, then the scoreboard-backed preference order, then the
+    # existing configured/running model (never forces a download).
+    choice = _everyday_choice([_model_name(item) for item in installed])
+    selected = next((item for item in installed if _model_name(item) == choice), None) if choice else None
     configured = str(getattr(client, "model", "") or "").strip().lower()
     if selected is None:
         selected = next(
@@ -468,7 +487,7 @@ def _specialist_prompt(role: str, question: str, context: str, draft: str) -> li
 def _deadline_generation(server, deadline: float, model: str, messages: list[dict], *, unload: bool = False) -> str:
     payload = {
         "model": model, "messages": messages, "stream": False, "think": False,
-        "options": {"num_ctx": 8192, "num_predict": 512},
+        "options": {"num_ctx": CONTEXT_TOKENS, "num_predict": 512},
     }
     if unload:
         payload["keep_alive"] = 0
@@ -515,11 +534,7 @@ def _specialist_model(server, role: str, requested: str, deadline: float) -> str
     configured = str(getattr(server.ollama_client, "model", "") or "").lower()
     # Health routing favours the new 9B model without rewriting existing
     # config.json. Specialist requests must follow the same selected model.
-    selected_everyday = (
-        PREFERRED_EVERYDAY_MODEL
-        if PREFERRED_EVERYDAY_MODEL in ordinary
-        else configured
-    )
+    selected_everyday = _everyday_choice(list(ordinary.values())).lower() or configured
     configured_key = selected_everyday.replace(":latest", "")
     if any(name.replace(":latest", "") == configured_key for name in ordinary):
         if requested.lower().replace(":latest", "") != configured_key:
@@ -631,7 +646,13 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
                 return
 
             if self.path == "/api/scoreboard/status":
-                self._json(scoreboard.status(DATA_DIR, client.base_url))
+                result = scoreboard.status(DATA_DIR, client.base_url)
+                try:
+                    result["everyday"] = _recommended_model(client)[0]
+                    result["pinned"] = bool(pinned_everyday_model())
+                except Exception:
+                    pass
+                self._json(result)
                 return
 
             if self.path == "/api/scoreboard/models":
@@ -734,6 +755,33 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
             return
 
         if not self._require_auth():
+            return
+        if self.path == "/api/scoreboard/use":
+            try:
+                payload = self._read_json()
+                model = payload.get("model")
+                if model is not None and (not isinstance(model, str) or not scoreboard.MODEL_NAME.fullmatch(model)):
+                    raise ValueError("model must be an Ollama model name or null")
+                client = self.server.ollama_client
+                if model is None:
+                    set_everyday_pin(None)
+                    self._json({"ok": True, "default": True, "model": _recommended_model(client)[0]})
+                    return
+                names = [_model_name(item) for item in _qwen_only(client.installed_models())]
+                match = next((n for n in names if n.lower().removesuffix(":latest") == model.lower().removesuffix(":latest")), "")
+                if not match:
+                    self._json({"ok": False, "error": f"{model} isn't an installed Qwen chat model on the PC. "
+                                                      f"Installed: {', '.join(names) or 'none'}."})
+                    return
+                if weight_training.is_tuned_model(match):
+                    self._json({"ok": False, "error": "Switch to a trained model with 'weights use rN' instead."})
+                    return
+                set_everyday_pin(match)
+                self._json({"ok": True, "model": match})
+            except ValueError as e:
+                self._error(e, HTTPStatus.BAD_REQUEST)
+            except Exception as e:
+                self._error(e, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
         if self.path in {"/api/scoreboard/run", "/api/scoreboard/pull"}:
             try:
@@ -899,6 +947,11 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
         try:
             payload = self._read_json()
             payload["stream"] = False
+            # Older hosts send no context size; Ollama's 4k default rejects
+            # XemAi's full prompt (HTTP 400) since Ollama 0.40.
+            options = payload.get("options") if isinstance(payload.get("options"), dict) else {}
+            options.setdefault("num_ctx", CONTEXT_TOKENS)
+            payload["options"] = options
 
             client = self.server.ollama_client
             discovery_started = time.perf_counter()
@@ -945,6 +998,11 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
         except ValueError as e:
             self._error(e, HTTPStatus.BAD_REQUEST)
         except Exception as e:
+            logger = getattr(self.server, "xemai_logger", None)
+            if logger:
+                # Ollama's own reason (e.g. context overflow) must be visible
+                # on the PC, not only in the laptop's log.
+                logger.debug("Worker chat failed | error=%s", str(e)[:400])
             self._error(e, HTTPStatus.INTERNAL_SERVER_ERROR)
         finally:
             if discovery_started is not None:

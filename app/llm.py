@@ -96,6 +96,14 @@ def _local_review_prompt(question: str, draft: str, context: str) -> list[dict[s
     return compose(context[:low])
 
 
+# One context size for every chat call to a model. Ollama reloads a model when
+# num_ctx changes between calls, and since Ollama 0.40 a request longer than the
+# context is rejected (HTTP 400) instead of silently cut from the front, which
+# used to drop XemAi's instructions. 16k fits XemAi's prompt, memories, tools
+# and recent history; the KV cache for it fits on a 16 GB GPU and in laptop RAM.
+CONTEXT_TOKENS = 16384
+
+
 class OllamaClient:
     def __init__(
         self,
@@ -225,6 +233,21 @@ class OllamaClient:
         installed_qwen = [i for i in installed_qwen if not is_tuned_model(self._model_name(i))]
         running_qwen = [i for i in running_qwen if not is_tuned_model(self._model_name(i))]
 
+        # The owner's chosen everyday model ('scoreboard [laptop] use <model>')
+        # wins over auto-detection while it is installed.
+        from . import model_choice
+
+        chosen = model_choice.match([self._model_name(i) for i in installed_qwen], model_choice.pinned(DATA_DIR))
+        if chosen:
+            self.model = chosen
+            self.logger.info("Ollama runtime model discovery | model=%s source=owner_chosen", chosen)
+            return {
+                "model": chosen,
+                "source": "owner_chosen",
+                "installed_qwen": [self._model_name(i) for i in installed_qwen if self._model_name(i)],
+                "running_qwen": [self._model_name(i) for i in running_qwen if self._model_name(i)],
+            }
+
         running_selected = (
             max(
                 running_qwen,
@@ -345,7 +368,7 @@ class OllamaClient:
                 return None
             response = self._request("/api/chat", payload={
                 "model": model, "messages": messages, "stream": False, "think": False,
-                "options": {"num_ctx": 4096, "num_predict": 384},
+                "options": {"num_ctx": CONTEXT_TOKENS, "num_predict": 384},
             }, timeout=remaining)
             if time.monotonic() - started > budget or self.model != model or not isinstance(response, dict) or response.get("error"):
                 return None
@@ -389,6 +412,7 @@ class OllamaClient:
             "model": self.model,
             "messages": messages,
             "stream": False,
+            "options": {"num_ctx": CONTEXT_TOKENS},
         }
         # Qwen3.5 can return reasoning-only output (message.thinking with an
         # empty message.content) in its default thinking mode. XemAi needs a

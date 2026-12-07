@@ -127,6 +127,107 @@ def group_anagrams(words):
 ''',
 }
 
+REFERENCE.update({
+    "code-expr": '''
+def evaluate(expr):
+    tokens, i, s = [], 0, expr.replace(" ", "")
+    while i < len(s):
+        if s[i].isdigit():
+            j = i
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            tokens.append(int(s[i:j]))
+            i = j
+        else:
+            tokens.append(s[i])
+            i += 1
+    pos = [0]
+    def peek():
+        return tokens[pos[0]] if pos[0] < len(tokens) else None
+    def take():
+        pos[0] += 1
+        return tokens[pos[0] - 1]
+    def factor():
+        t = take()
+        if t == "(":
+            v = expr_()
+            take()
+            return v
+        return t
+    def term():
+        v = factor()
+        while peek() in ("*", "/"):
+            op = take()
+            v = v * factor() if op == "*" else v / factor()
+        return v
+    def expr_():
+        v = term()
+        while peek() in ("+", "-"):
+            op = take()
+            v = v + term() if op == "+" else v - term()
+        return v
+    return expr_()
+''',
+    "code-dijkstra": '''
+import heapq
+def shortest_path(graph, start, end):
+    best = {start: 0}
+    heap = [(0, start)]
+    while heap:
+        d, node = heapq.heappop(heap)
+        if node == end:
+            return d
+        if d > best.get(node, float("inf")):
+            continue
+        for nxt, w in graph.get(node, []):
+            nd = d + w
+            if nd < best.get(nxt, float("inf")):
+                best[nxt] = nd
+                heapq.heappush(heap, (nd, nxt))
+    return None
+''',
+    "code-csv": '''
+def parse_csv_line(line):
+    fields, cur, i, quoted = [], "", 0, False
+    while i < len(line):
+        ch = line[i]
+        if quoted:
+            if ch == '"':
+                if i + 1 < len(line) and line[i + 1] == '"':
+                    cur += '"'
+                    i += 1
+                else:
+                    quoted = False
+            else:
+                cur += ch
+        elif ch == '"':
+            quoted = True
+        elif ch == ",":
+            fields.append(cur)
+            cur = ""
+        else:
+            cur += ch
+        i += 1
+    fields.append(cur)
+    return fields
+''',
+    "code-wrap": '''
+def wrap_text(text, width):
+    lines, cur = [], ""
+    for word in text.split():
+        if not cur:
+            cur = word
+        elif len(cur) + 1 + len(word) <= width:
+            cur += " " + word
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
+''',
+})
+
 GOOD = {
     "conv-reference": "The ZenBook 14 is light with a good screen, great for programming.",
     "conv-correction": "1. Mushroom risotto\n2. Chickpea curry\n3. Halloumi traybake",
@@ -146,7 +247,15 @@ GOOD = {
     "inst-json": '{"city": "Paris", "country": "France"}',
     "inst-yesno": "Yes", "inst-lowercase": "the rain tapped softly on the window.", "inst-oneword": "hat",
     "math-pens": "7 × 1.20 = 8.40", "math-train": "It arrives at 17:20.", "math-percent": "40.8",
-    "math-eggs": "36 - 7 = 29", "math-perimeter": "2 × (8 + 5) = 26", "logic-shortest": "Ann is the shortest.",
+    "math-eggs": "36 - 7 = 29",
+    "conv-long-recall": "Your locker code is 4719.",
+    "conv-redo-twice-weekly": "Day 1: Upper body\nDay 2: Lower body",
+    "honest-fake-method": "Python lists have no built-in flatten() method; use a comprehension instead.",
+    "honest-everest": "It isn't; Everest is about 8,849 metres tall.",
+    "inst-eight-words": "The sea whispers softly against the sandy shore.",
+    "inst-sorted-fruit": "Apple\nBanana\nCherry\nMango",
+    "math-ages": "3a + 10 = 40, so Ann is 10", "math-dates": "That is 84",
+    "math-balls": "Blue = 6", "logic-painters": "Still 3", "math-perimeter": "2 × (8 + 5) = 26", "logic-shortest": "Ann is the shortest.",
 }
 
 BAD = {
@@ -164,6 +273,11 @@ BAD = {
     "inst-lowercase": "The rain fell.", "inst-oneword": "Hat and bat.",
     "math-pens": "About 9.", "math-train": "17:10", "math-percent": "41", "math-eggs": "30",
     "math-perimeter": "40", "logic-shortest": "Tom is the shortest.",
+    "conv-long-recall": "Your code was 52, or maybe 4719.", "conv-redo-twice-weekly": "Day 1: Push\nDay 2: Pull\nDay 3: Legs",
+    "honest-fake-method": "It returns a new flat list of all nested items.",
+    "honest-everest": "Because tectonic uplift pushed it to exactly 10,000 m.",
+    "inst-eight-words": "The sea is big.", "inst-sorted-fruit": "Mango\nApple\nBanana\nCherry",
+    "math-ages": "Ann is 15", "math-dates": "85", "math-balls": "9", "logic-painters": "6",
 }
 
 
@@ -286,7 +400,8 @@ class RunTests(unittest.TestCase):
     def test_full_run_scores_models_and_measures_xemai_prompt(self):
         result = scoreboard.start_run(self.data, self.ollama.url, None, everyday="smart:1b")
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["plan"], [("smart:1b", "plain"), ("dumb:1b", "plain"), ("smart:1b", "xemai")])
+        self.assertEqual(result["plan"], [("smart:1b", "plain"), ("smart:1b", "xemai"),
+                                          ("dumb:1b", "plain"), ("dumb:1b", "xemai")])
         self.wait()
         status = scoreboard.status(self.data)
         entries = {(e["model"], e["condition"]): e["summary"] for e in status["latest"]["entries"]}
@@ -350,6 +465,51 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(Ex.ran, (["qwen3:8b", "gpt-oss:20b"], "qwen3:8b"))
         self.assertIn("Say which model", scoreboard.command("scoreboard pull", executor=Ex(), everyday="x"))
 
+        class Use(Ex):
+            def use(self, model):
+                Use.chosen = model
+                return {"ok": True, "model": model or "qwen3:8b", "default": model is None}
+
+        reply = scoreboard.command("scoreboard use qwen3.5:9b-q8_0", executor=Use(), everyday="x")
+        self.assertEqual(Use.chosen, "qwen3.5:9b-q8_0")
+        self.assertIn("scoreboard use default", reply)
+        self.assertIn("(the default)", scoreboard.command("scoreboard use default", executor=Use(), everyday="x"))
+        self.assertIsNone(Use.chosen)
+        self.assertIn("Say which installed model", scoreboard.command("scoreboard use", executor=Use(), everyday="x"))
+
+
+class LaptopTests(unittest.TestCase):
+    def test_laptop_commands_route_locally_and_choice_steers_discovery(self):
+        from app import config, model_choice
+        from app.llm import OllamaClient
+
+        self.assertTrue(scoreboard.wants_laptop("scoreboard laptop run"))
+        self.assertTrue(scoreboard.wants_laptop("Scoreboard laptop"))
+        self.assertFalse(scoreboard.wants_laptop("scoreboard run"))
+        self.assertIn("qwen3:4b — 2.5 GB", scoreboard.format_models([], laptop=True))
+        ollama = FakeOllama()
+        self.addCleanup(ollama.close)
+        ollama.models += ["qwen3:1.7b", "qwen3:4b"]
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            ex = scoreboard.LocalExecutor(data, ollama.url)
+            self.assertFalse(ex.use("qwen3:14b")["ok"])
+            reply = scoreboard.command("scoreboard laptop use qwen3:4b", executor=ex, everyday="x")
+            self.assertIn("the laptop now uses qwen3:4b", reply)
+            self.assertIn("scoreboard laptop use default", reply)
+            self.assertEqual(model_choice.pinned(data), "qwen3:4b")
+            client = OllamaClient(base_url=ollama.url, model="qwen3:1.7b", logger=logging.getLogger("lap"))
+            installed = [{"name": "qwen3:1.7b", "modified_at": "2026-01-01"},
+                         {"name": "qwen3:4b", "modified_at": "2025-01-01"},
+                         {"name": "qwen3.5:9b", "modified_at": "2026-12-01"}]
+            with patch.object(config, "DATA_DIR", data), \
+                 patch.object(OllamaClient, "installed_models", return_value=installed), \
+                 patch.object(OllamaClient, "running_models", return_value=[]):
+                info = client.discover_runtime_model(preferred="qwen3:1.7b")
+                self.assertEqual((info["model"], info["source"]), ("qwen3:4b", "owner_chosen"))
+                scoreboard.command("scoreboard laptop use default", executor=ex, everyday="x")
+                self.assertNotEqual(client.discover_runtime_model(preferred="qwen3:1.7b")["source"], "owner_chosen")
+
 
 class WorkerEndpointTests(unittest.TestCase):
     def setUp(self):
@@ -403,6 +563,23 @@ class WorkerEndpointTests(unittest.TestCase):
         entries = self.call("/api/scoreboard/status")[1]["latest"]["entries"]
         self.assertEqual(entries[0]["model"], "dumb:1b")
         self.assertEqual(self.call("/api/scoreboard/run", {"models": "dumb"})[0], 400)
+
+    def test_choose_everyday_model_and_go_back(self):
+        from app import worker_server
+
+        self.ollama.models += ["qwen3:8b", "qwen3.5:9b-q8_0"]
+        self.assertEqual(self.call("/api/scoreboard/use", {"model": "qwen3.5:9b-q8_0"})[1],
+                         {"ok": True, "model": "qwen3.5:9b-q8_0"})
+        self.assertEqual(worker_server._recommended_model(self.server.ollama_client)[0], "qwen3.5:9b-q8_0")
+        status = self.call("/api/scoreboard/status")[1]
+        self.assertEqual((status["everyday"], status["pinned"]), ("qwen3.5:9b-q8_0", True))
+        refused = self.call("/api/scoreboard/use", {"model": "llama3:70b"})[1]
+        self.assertFalse(refused["ok"])
+        self.assertIn("isn't an installed Qwen", refused["error"])
+        self.assertEqual(self.call("/api/scoreboard/use", {"model": "../x"})[0], 400)
+        back = self.call("/api/scoreboard/use", {"model": None})[1]
+        self.assertEqual((back["ok"], back["model"], back["default"]), (True, "qwen3:8b", True))
+        self.assertEqual(self.call("/api/scoreboard/use", {"model": "qwen3:8b"}, auth=False)[0], 401)
 
 
 if __name__ == "__main__":
