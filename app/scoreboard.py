@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from .llm import CONTEXT_TOKENS
 from .scoreboard_tasks import CATEGORIES, all_tasks, rule_score
 
 ROOT_DIR = "scoreboard"
@@ -234,7 +235,7 @@ def chat_models(url: str) -> list[str]:
 def ask(url: str, model: str, messages: list[dict], timeout: float = 600) -> dict:
     started = time.monotonic()
     data = _post(url, "/api/chat", {"model": model, "messages": messages, "stream": False,
-                                    "options": {"temperature": 0, "num_predict": 4096, "num_ctx": 8192}}, timeout)
+                                    "options": {"temperature": 0, "num_predict": 4096, "num_ctx": CONTEXT_TOKENS}}, timeout)
     content = str((data.get("message") or {}).get("content") or "")
     content = re.sub(r"(?s)<think>.*?</think>", "", content).strip()
     eval_count = int(data.get("eval_count") or 0)

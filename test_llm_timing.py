@@ -5,7 +5,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from app.llm import OllamaClient, OllamaError
+from app.llm import CONTEXT_TOKENS, OllamaClient, OllamaError
 
 
 class LlmTimingTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class LlmTimingTests(unittest.TestCase):
         self.assertEqual(result["message"]["thinking"], "private-internal-thinking")
         request.assert_called_once_with("/api/chat", payload={
             "model": "qwen3:8b", "messages": messages, "stream": False,
-            "format": "json", "tools": tools,
+            "options": {"num_ctx": CONTEXT_TOKENS}, "format": "json", "tools": tools,
         })
         event, fields = self.timing_fields(captured.records)
         self.assertEqual(fields["elapsed_ms"], "10250")
