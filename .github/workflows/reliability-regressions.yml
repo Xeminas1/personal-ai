@@ -15,6 +15,8 @@ on:
       - "app/weight_training.py"
       - "test_worker_self_update.py"
       - "app/scoreboard.py"
+      - "app/model_choice.py"
+      - "app/llm.py"
       - "app/scoreboard_tasks.py"
       - "app/gui_backend.py"
       - "test_scoreboard.py"

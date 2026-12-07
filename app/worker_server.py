@@ -24,7 +24,7 @@ from .secrets import (
 )
 from .version import VERSION
 from .updater import is_newer_version
-from . import scoreboard, weight_training
+from . import model_choice, scoreboard, weight_training
 from .vision import VisionService, is_vision_model
 
 MAX_BODY = 8_000_000
@@ -40,29 +40,14 @@ SPECIALIST_MAX_OUTPUT = 6000
 # 'scoreboard use <model>' and undo it with 'scoreboard use default'.
 EVERYDAY_PREFERENCE = ("qwen3:8b", "qwen3.5:9b-q8_0")
 PREFERRED_EVERYDAY_MODEL = EVERYDAY_PREFERENCE[0]
-EVERYDAY_PIN = "everyday_model.json"
 
 
 def pinned_everyday_model() -> str:
-    try:
-        data = json.loads((DATA_DIR / EVERYDAY_PIN).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    return str(data.get("model") or "").strip() if isinstance(data, dict) else ""
+    return model_choice.pinned(DATA_DIR)
 
 
 def set_everyday_pin(model: str | None) -> None:
-    path = DATA_DIR / EVERYDAY_PIN
-    if not model:
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"model": model, "pinned": time.time()}), encoding="utf-8")
-    os.replace(tmp, path)
+    model_choice.set_pin(DATA_DIR, model)
 
 
 def _everyday_choice(names: list[str]) -> str:
@@ -661,7 +646,13 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
                 return
 
             if self.path == "/api/scoreboard/status":
-                self._json(scoreboard.status(DATA_DIR, client.base_url))
+                result = scoreboard.status(DATA_DIR, client.base_url)
+                try:
+                    result["everyday"] = _recommended_model(client)[0]
+                    result["pinned"] = bool(pinned_everyday_model())
+                except Exception:
+                    pass
+                self._json(result)
                 return
 
             if self.path == "/api/scoreboard/models":
@@ -764,6 +755,33 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
             return
 
         if not self._require_auth():
+            return
+        if self.path == "/api/scoreboard/use":
+            try:
+                payload = self._read_json()
+                model = payload.get("model")
+                if model is not None and (not isinstance(model, str) or not scoreboard.MODEL_NAME.fullmatch(model)):
+                    raise ValueError("model must be an Ollama model name or null")
+                client = self.server.ollama_client
+                if model is None:
+                    set_everyday_pin(None)
+                    self._json({"ok": True, "default": True, "model": _recommended_model(client)[0]})
+                    return
+                names = [_model_name(item) for item in _qwen_only(client.installed_models())]
+                match = next((n for n in names if n.lower().removesuffix(":latest") == model.lower().removesuffix(":latest")), "")
+                if not match:
+                    self._json({"ok": False, "error": f"{model} isn't an installed Qwen chat model on the PC. "
+                                                      f"Installed: {', '.join(names) or 'none'}."})
+                    return
+                if weight_training.is_tuned_model(match):
+                    self._json({"ok": False, "error": "Switch to a trained model with 'weights use rN' instead."})
+                    return
+                set_everyday_pin(match)
+                self._json({"ok": True, "model": match})
+            except ValueError as e:
+                self._error(e, HTTPStatus.BAD_REQUEST)
+            except Exception as e:
+                self._error(e, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
         if self.path in {"/api/scoreboard/run", "/api/scoreboard/pull"}:
             try:

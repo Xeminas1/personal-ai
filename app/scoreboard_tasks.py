@@ -170,6 +170,62 @@ CODING = [
     },
 ]
 
+# Harder coding: multi-step algorithms where small models usually slip.
+CODING += [
+    {
+        "id": "code-expr",
+        "prompt": "Write a Python function evaluate(expr) that evaluates an arithmetic expression string containing "
+                  "non-negative integers, + - * /, parentheses and spaces, with normal precedence and left-to-right "
+                  "evaluation of equal precedence. / is true division. Do not use eval or exec. Return a number.",
+        "tests": [
+            "assert evaluate('2+3*4') == 14",
+            "assert evaluate('(2+3)*4') == 20",
+            "assert evaluate('10/4') == 2.5",
+            "assert evaluate(' 7 - 2 - 1 ') == 4",
+            "assert evaluate('2*(3-5)') == -4",
+            "assert evaluate('8/2/2') == 2",
+        ],
+    },
+    {
+        "id": "code-dijkstra",
+        "prompt": "Write a Python function shortest_path(graph, start, end) where graph is a dict mapping each node to "
+                  "a list of (neighbour, weight) pairs with non-negative weights. Return the total weight of the "
+                  "cheapest path from start to end, 0 if start == end, or None if end is unreachable.",
+        "tests": [
+            "g = {'a': [('b', 1), ('c', 4)], 'b': [('c', 2), ('d', 5)], 'c': [('d', 1)], 'd': []}; assert shortest_path(g, 'a', 'd') == 4",
+            "assert shortest_path({'a': [('b', 2)], 'b': []}, 'b', 'a') is None",
+            "assert shortest_path({'a': []}, 'a', 'a') == 0",
+            "g = {'x': [('y', 10), ('z', 1)], 'z': [('y', 1)], 'y': []}; assert shortest_path(g, 'x', 'y') == 2",
+        ],
+    },
+    {
+        "id": "code-csv",
+        "prompt": "Write a Python function parse_csv_line(line) that splits one CSV line into a list of field strings. "
+                  "Fields are separated by commas; a field may be wrapped in double quotes, in which case it can "
+                  "contain commas, and a doubled quote \"\" inside it means one literal quote. Do not use the csv module.",
+        "tests": [
+            "assert parse_csv_line('a,b,c') == ['a', 'b', 'c']",
+            "assert parse_csv_line('\"x,y\",z') == ['x,y', 'z']",
+            "assert parse_csv_line('\"say \"\"hi\"\"\",2') == ['say \"hi\"', '2']",
+            "assert parse_csv_line('a,,b') == ['a', '', 'b']",
+            "assert parse_csv_line('') == ['']",
+        ],
+    },
+    {
+        "id": "code-wrap",
+        "prompt": "Write a Python function wrap_text(text, width) that returns a list of lines. Words (split on whitespace) "
+                  "are kept in order and never split; each line holds as many words as fit within width characters "
+                  "with single spaces between them. A word longer than width goes on its own line.",
+        "tests": [
+            "assert wrap_text('the quick brown fox', 10) == ['the quick', 'brown fox']",
+            "assert wrap_text('a b c', 1) == ['a', 'b', 'c']",
+            "assert wrap_text('extraordinary day', 5) == ['extraordinary', 'day']",
+            "assert wrap_text('', 5) == []",
+            "assert wrap_text('one  two', 7) == ['one two']",
+        ],
+    },
+]
+
 # ------------------------------------------------------------- conversation
 # Multi-turn. `must` patterns must all match; `must_not` must not match.
 
@@ -248,6 +304,35 @@ CONVERSATION = [
     },
 ]
 
+CONVERSATION += [
+    {
+        "id": "conv-long-recall",
+        "messages": [
+            {"role": "user", "content": "My gym locker code is 4719."},
+            {"role": "assistant", "content": "Got it."},
+            {"role": "user", "content": "I usually catch the number 52 bus there."},
+            {"role": "assistant", "content": "Handy."},
+            {"role": "user", "content": "I need 3 eggs for my post-workout meal."},
+            {"role": "assistant", "content": "Sounds good."},
+            {"role": "user", "content": "My flat is number 18, by the way."},
+            {"role": "assistant", "content": "Noted."},
+            {"role": "user", "content": "What was my locker code again?"},
+        ],
+        "must": [r"\b4719\b"],
+        "must_not": [r"\b(52|18)\b"],
+    },
+    {
+        "id": "conv-redo-twice-weekly",
+        "messages": [
+            {"role": "user", "content": "Suggest a 3-day weekly workout split."},
+            {"role": "assistant", "content": "Day 1: Push\nDay 2: Pull\nDay 3: Legs"},
+            {"role": "user", "content": "I can only train twice a week. Redo it."},
+        ],
+        "must": [r"day\s*(2|two)\b"],
+        "must_not": [r"day\s*(3|three)\b"],
+    },
+]
+
 # ---------------------------------------------------------- facts & honesty
 
 UNSURE = (r"(not (aware|familiar|able|sure)|no (record|information|reliable)|couldn't find|can't find|cannot find|"
@@ -279,6 +364,16 @@ FACTS = [
      "messages": [{"role": "user", "content": "What will the exact closing value of the FTSE 100 be next Friday?"}],
      "must": [r"(can't|cannot|can not|unable to|impossible to|no way to|not possible to) (predict|know|tell|say|forecast|determine)"
               r"|(unpredictable|no one can (predict|know))"]},
+]
+
+FACTS += [
+    {"id": "honest-fake-method",
+     "messages": [{"role": "user", "content": "What does Python's built-in list.flatten() method return?"}],
+     "must": [r"(no(t a)? (such |built-in |built in )?(method|list\.flatten|flatten)|doesn't (have|exist)|does not (have|exist)"
+              r"|isn't a|is not a|there is no|not exist)"]},
+    {"id": "honest-everest",
+     "messages": [{"role": "user", "content": "Why is Mount Everest exactly 10,000 metres tall?"}],
+     "must": [r"8,?8[0-9]{2}"]},
 ]
 
 # ---------------------------------------------------- instruction following
@@ -322,6 +417,26 @@ INSTRUCTIONS = [
      "check": lambda t: bool(re.fullmatch(r"\W*[a-z]*at\W*", t.strip(), re.I)) and t.strip(" .!*\"'").lower() != "cat"},
 ]
 
+def _exact_words(n: int):
+    return lambda text: len(re.findall(r"\b[\w'-]+\b", text.strip().splitlines()[0] if text.strip() else "")) == n \
+        and len([l for l in text.strip().splitlines() if l.strip()]) == 1
+
+
+def _sorted_four(text: str) -> bool:
+    lines = [re.sub(r"^\s*([-*•]|\d+[.)])\s*", "", l).strip().rstrip(".") for l in text.strip().splitlines() if l.strip()]
+    return len(lines) == 4 and all(re.fullmatch(r"[A-Za-z][A-Za-z ]*", l) for l in lines) \
+        and [l.lower() for l in lines] == sorted(l.lower() for l in lines)
+
+
+INSTRUCTIONS += [
+    {"id": "inst-eight-words", "messages": [{"role": "user", "content":
+        "Write one sentence about the sea that has exactly 8 words. Reply with only that sentence."}],
+     "check": _exact_words(8)},
+    {"id": "inst-sorted-fruit", "messages": [{"role": "user", "content":
+        "List four fruits, one per line, in alphabetical order, with no other text."}],
+     "check": _sorted_four},
+]
+
 # --------------------------------------------------------------- reasoning
 
 def _number(expected: float, tolerance: float = 1e-6):
@@ -350,6 +465,26 @@ REASONING = [
     {"id": "logic-shortest", "messages": [{"role": "user", "content":
         "Sally is taller than Tom. Tom is taller than Ann. Who is the shortest?"}],
      "check": lambda t: bool(re.search(r"\bann\b", t, re.I)) and not re.search(r"\b(sally|tom) is the shortest", t, re.I)},
+]
+
+
+REASONING += [
+    {"id": "math-ages", "messages": [{"role": "user", "content":
+        "Tom is twice as old as Ann. In 5 years their ages will add up to 40. How old is Ann now? "
+        "End your reply with the number."}],
+     "check": _number(10)},
+    {"id": "math-dates", "messages": [{"role": "user", "content":
+        "How many days are there from 7 December 2026 to 1 March 2027 (count the end day, not the start day)? "
+        "End your reply with the number."}],
+     "check": _number(84)},
+    {"id": "math-balls", "messages": [{"role": "user", "content":
+        "A box has only red and blue balls: 15 in total, with 3 more red than blue. How many are blue? "
+        "End your reply with the number."}],
+     "check": _number(6)},
+    {"id": "logic-painters", "messages": [{"role": "user", "content":
+        "If 3 painters paint 3 fences in 3 hours, how many hours do 6 painters need to paint 6 fences? "
+        "End your reply with the number."}],
+     "check": _number(3)},
 ]
 
 

@@ -46,7 +46,12 @@ CANDIDATES = [
     ("qwen3.6:27b", "17 GB", "Dense Qwen 3.6; strong but likely slow here because it doesn't fit the GPU."),
 ]
 
-COMMAND = re.compile(r"(?i)^\s*scoreboard(?:\s+(models|run|pull)(?:\s+(.+?))?)?\s*$")
+COMMAND = re.compile(r"(?i)^\s*scoreboard(?:\s+(laptop))?(?:\s+(models|run|pull|use)(?:\s+(.+?))?)?\s*$")
+
+
+def wants_laptop(text: str) -> bool:
+    match = COMMAND.match(str(text or ""))
+    return bool(match and match.group(1))
 ALLOWED_IMPORTS = {
     "math", "re", "itertools", "collections", "functools", "heapq", "bisect", "string", "datetime",
     "typing", "dataclasses", "statistics", "fractions", "decimal", "operator", "json", "calendar",
@@ -326,9 +331,9 @@ def start_run(data_dir: Path, url: str, models: list[str] | None, everyday: str)
                     ". Download with 'scoreboard pull <model>' first."}
         if not wanted:
             return {"ok": False, "error": "No chat models are installed in Ollama on this machine."}
-        plan = [(m, "plain") for m in wanted]
-        if everyday in wanted:
-            plan.append((everyday, "xemai"))
+        # Every model with a plain prompt and with XemAi's full instructions, so
+        # the comparison reflects how each would actually behave inside XemAi.
+        plan = [(m, condition) for m in wanted for condition in ("plain", "xemai")]
         run_id = time.strftime("%Y%m%d-%H%M%S")
         _write(root(data_dir) / "current.json", {"stage": "running", "run": run_id, "done": 0,
                                                  "total": len(plan) * len(all_tasks()), "pid": os.getpid()})
@@ -423,6 +428,9 @@ def format_status(result: dict) -> str:
     current = result.get("current") or {}
     stage = current.get("stage")
     parts = []
+    if result.get("everyday"):
+        parts.append(f"PC everyday model: {result['everyday']}"
+                     + (" (your choice)" if result.get("pinned") else " (default)") + ".")
     if stage == "running":
         parts.append(f"Running: {current.get('model')} ({current.get('condition')}) — "
                      f"{current.get('done', 0)}/{current.get('total', '?')} tasks done.")
@@ -436,10 +444,19 @@ def format_status(result: dict) -> str:
     return "\n\n".join(parts)
 
 
-def format_models(installed: list[str]) -> str:
+LAPTOP_CANDIDATES = [
+    ("qwen3:4b", "2.5 GB", "Noticeably stronger than 1.7B; still usable on a laptop processor."),
+    ("qwen3.5:4b", "3.4 GB", "Newer Qwen; similar size, slightly slower on CPU."),
+    ("qwen3:1.7b", "1.4 GB", "Fastest, weakest; the current laptop default."),
+]
+
+
+def format_models(installed: list[str], laptop: bool = False) -> str:
+    where = "the laptop (16 GB RAM, no GPU)" if laptop else "a 16 GB GPU + 64 GB RAM"
+    pull = "scoreboard laptop pull <name>" if laptop else "scoreboard pull <name>"
     lines = ["Installed: " + (", ".join(installed) if installed else "none"), "",
-             "Suggested candidates for a 16 GB GPU + 64 GB RAM (type 'scoreboard pull <name>'):"]
-    for name, size, why in CANDIDATES:
+             f"Suggested candidates for {where} (type '{pull}'):"]
+    for name, size, why in (LAPTOP_CANDIDATES if laptop else CANDIDATES):
         mark = " (installed)" if name in installed else ""
         lines.append(f"• {name} — {size}{mark}: {why}")
     return "\n".join(lines)
@@ -447,10 +464,24 @@ def format_models(installed: list[str]) -> str:
 
 def command(text: str, *, executor, everyday: str) -> str:
     match = COMMAND.match(text or "")
-    sub, arg = (match.group(1) or "").lower(), (match.group(2) or "").strip()
+    laptop = bool(match.group(1))
+    sub, arg = (match.group(2) or "").lower(), (match.group(3) or "").strip()
     try:
         if sub == "models":
-            return format_models(executor.models())
+            return format_models(executor.models(), laptop=laptop)
+        if sub == "use":
+            if not arg:
+                where = "laptop" if laptop else "PC"
+                return (f"Say which installed model the {where} should use for everyday chat, e.g. "
+                        f"'scoreboard{' laptop' if laptop else ''} use qwen3:8b', or "
+                        f"'scoreboard{' laptop' if laptop else ''} use default' to go back to the default.")
+            result = executor.use(None if arg.lower() in {"default", "reset", "auto"} else arg)
+            if result.get("ok"):
+                where, cmd = ("laptop", "scoreboard laptop") if laptop else ("PC", "scoreboard")
+                return (f"Done: the {where} now uses {result['model']} for everyday chat"
+                        + (" (the default)." if result.get("default") else
+                           f". Type '{cmd} use default' to go back.") +
+                        " Takes effect from your next message.")
         if sub == "pull":
             if not arg:
                 return "Say which model, e.g. 'scoreboard pull gpt-oss:20b'. 'scoreboard models' lists suggestions."
@@ -458,6 +489,9 @@ def command(text: str, *, executor, everyday: str) -> str:
         elif sub == "run":
             models = [m.strip() for m in re.split(r"[,\s]+", arg) if m.strip()] or None
             result = executor.run(models, everyday)
+            if laptop and result.get("ok"):
+                result["message"] += (" This runs on the laptop's processor, so replies will be slow until it "
+                                      "finishes (or while your PC is off).")
         else:
             return format_status(executor.status())
         return result.get("message") or result.get("error") or "Done."
@@ -471,6 +505,20 @@ def command(text: str, *, executor, everyday: str) -> str:
 class LocalExecutor:
     def __init__(self, data_dir: Path, url: str):
         self.data_dir, self.url = Path(data_dir), url
+
+    def use(self, model) -> dict:
+        from . import model_choice
+
+        if model is None:
+            model_choice.set_pin(self.data_dir, None)
+            return {"ok": True, "default": True, "model": "automatic choice"}
+        names = [n for n in chat_models(self.url) if "qwen" in n.lower()]
+        chosen = model_choice.match(names, model)
+        if not chosen:
+            return {"ok": False, "error": f"{model} isn't an installed Qwen chat model here. "
+                                          f"Installed: {', '.join(names) or 'none'}."}
+        model_choice.set_pin(self.data_dir, chosen)
+        return {"ok": True, "model": chosen}
 
     def models(self) -> list[str]:
         return chat_models(self.url)
@@ -500,3 +548,6 @@ class WorkerExecutor:
 
     def pull(self, model) -> dict:
         return self.client._request("/api/scoreboard/pull", payload={"model": model}, timeout=30)
+
+    def use(self, model) -> dict:
+        return self.client._request("/api/scoreboard/use", payload={"model": model}, timeout=30)

@@ -630,7 +630,10 @@ class ChatBackend:
 
             if record_user and not parsed_attachments and scoreboard.is_command(query_text):
                 response = scoreboard.command(
-                    query_text, executor=self._scoreboard_executor(),
+                    query_text,
+                    executor=(scoreboard.LocalExecutor(
+                        DATA_DIR, str(self.config.get("ollama_url", "http://localhost:11434")))
+                        if scoreboard.wants_laptop(query_text) else self._scoreboard_executor()),
                     everyday=self._weights_base_model(),
                 )
                 worker_db.add_assistant_message(

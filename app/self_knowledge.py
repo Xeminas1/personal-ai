@@ -86,6 +86,7 @@ RELEASE_HISTORY: list[tuple[str, str]] = [
     ("0.9.63", "Stops unrelated approved lesson examples being added to every reply, which made me answer scenarios that were never in the chat. Questions like 'have you been updated?' and 'what do you think of them?' now get my real release notes. No new permissions or data changes."),
     ("0.9.64", "Adds the model scoreboard: 'scoreboard run' scores installed local models on 42 fixed, automatically graded tasks (coding run against hidden tests, conversation, facts and honesty, instructions, reasoning), plus my full prompt vs a plain one. 'scoreboard models' and 'scoreboard pull <model>' manage candidates."),
     ("0.9.65", "Fixes me wrongly saying my weights can't be trained: questions like 'can you self train?' now get a factual answer with live training status, and my self-description now says weights change only through the owner's 'weights' commands."),
+    ("0.9.66", "Fixes PC replies failing since Ollama 0.40 (context too small for my instructions), so the PC answers again whenever it is on. PC default model is now qwen3:8b; 'scoreboard use <model>' and 'scoreboard laptop use <model>' choose models. Scoreboard: 56 tasks, scored with and without my instructions."),
 ]
 
 

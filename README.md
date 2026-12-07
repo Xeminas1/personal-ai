@@ -4,7 +4,7 @@
 
 ## Current development / unreleased patch notes — 2026-10-12
 
-**Latest app release: XemAi v0.9.65 (see Releases below).** The draft entries below describe GitHub work **not included in any release or installed app**; v0.9.58 contains only changes already merged to `main`. For the verified full handoff, read [Bridge weight training: GPT/Codex handoff](docs/BRIDGE_WEIGHT_TRAINING_HANDOFF.md), followed by the latest public [issue #61](https://github.com/Xeminas1/personal-ai/issues/61) and open draft PRs.
+**Latest app release: XemAi v0.9.66 (see Releases below).** The draft entries below describe GitHub work **not included in any release or installed app**; v0.9.58 contains only changes already merged to `main`. For the verified full handoff, read [Bridge weight training: GPT/Codex handoff](docs/BRIDGE_WEIGHT_TRAINING_HANDOFF.md), followed by the latest public [issue #61](https://github.com/Xeminas1/personal-ai/issues/61) and open draft PRs.
 
 - **[Draft #64: owner-written standalone examples](https://github.com/Xeminas1/personal-ai/pull/64).** Fixes a 1,800-character archived bridge input vs. 1,600-character training review limit. Proposes an explicitly owner-written replacement question AND corrected answer tied to the original candidate and a fresh approval code. Synthetic Windows and Linux regression tests passed at the last code head; final version/release work **blocked**, unmerged, not installed. Existing approved examples remain unchanged.
 - **[Draft #65: private ChatGPT-proposal inbox research](https://github.com/Xeminas1/personal-ai/pull/65).** A GitHub-connected assistant can already access and respond within the owner-authorised separate private bridge, avoiding manual conversation relay. Early opt-in inbox source is **incomplete, untested, unmerged**; additional connection/polling work was blocked by platform safety checks. A separate private proposal issue exists, but nothing is automatically imported, approved, exported, trained or deployed. Do not circumvent those blocked operations.
@@ -12,6 +12,14 @@
 - **Review/release requirements:** Keep drafts separate; never expose private dialogue or model inputs in this public repository. Verify exact final-head Windows/Linux checks, authoritative release history, version and complete frozen SHA-256 manifest *before* announcing a new app release. Release-history and private-inbox updates encountered tool safety blocks. Do not bypass them via alternate tools or release routes.
 
 ## Releases
+
+## v0.9.66 — The PC answers again, on a better model
+
+- **Fixes every PC reply failing** since Ollama updated to 0.40: Ollama gave models a 4,096-token context and now rejects longer requests, and XemAi's instructions, memories, tools and history are longer than that, so every message fell back to the laptop. Older Ollama versions silently cut the start of the request instead, which removed XemAi's instructions. Every request now asks for a 16,384-token context; the PC worker fills this in even for an older laptop, and logs Ollama's reason if a reply fails.
+- **The PC's everyday model is now qwen3:8b** (owner-approved after the scoreboard: 96.3 vs 86.7 for qwen3.5:9b-q8_0, and about 1.7× faster). **`scoreboard use <model>`** picks any installed Qwen model for the PC; **`scoreboard use default`** goes back.
+- **Laptop:** `scoreboard laptop models | pull | run | use` scores and chooses the laptop's model (it falls back to this when the PC is off).
+- **Scoreboard:** 56 tasks (14 harder ones added), and every model is scored with and without XemAi's instructions.
+- No new permissions. Chats, memories, credentials, `config.json` and hybrid pairing are preserved by the updater.
 
 ## v0.9.65 — XemAi stops denying it can train its weights
 
