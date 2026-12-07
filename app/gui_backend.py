@@ -23,6 +23,8 @@ from . import scoreboard
 from .weight_training import (
     is_command as is_weights_command, command as weights_command,
     LocalExecutor as WeightsLocalExecutor, WorkerExecutor as WeightsWorkerExecutor,
+    asks_about_training as asks_about_weight_training,
+    capability_answer as weights_capability_answer,
 )
 from .project_handoff import is_command as is_project_handoff_command, project_status
 from .bridge_conversation_context import bridge_topic_digest
@@ -644,6 +646,18 @@ class ChatBackend:
                     DATA_DIR, worker_db, chat_id, query_text,
                     executor=self._weights_executor(),
                     ollama_base=self._weights_base_model(),
+                )
+                worker_db.add_assistant_message(
+                    chat_id, response, compute_source="application",
+                )
+                assistant_recorded = True
+                if status_callback:
+                    status_callback(None)
+                return response
+
+            if record_user and not parsed_attachments and asks_about_weight_training(query_text):
+                response = weights_capability_answer(
+                    DATA_DIR, worker_db, self._weights_executor(),
                 )
                 worker_db.add_assistant_message(
                     chat_id, response, compute_source="application",

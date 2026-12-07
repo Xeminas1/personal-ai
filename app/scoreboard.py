@@ -65,10 +65,22 @@ def root(data_dir: Path) -> Path:
     return path
 
 
+def _replace(tmp: Path, path: Path) -> None:
+    """os.replace, retried: on Windows it fails while another thread reads the target."""
+    for attempt in range(50):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.02)
+
+
 def _write(path: Path, value: Any) -> None:
     tmp = path.with_suffix(f"{path.suffix}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    _replace(tmp, path)
 
 
 def _read(path: Path) -> dict:
