@@ -124,10 +124,22 @@ def active_tuned_model(data_dir: Path) -> str | None:
     return model if is_tuned_model(model) else None
 
 
+def _replace(tmp: Path, path: Path) -> None:
+    """os.replace, retried: on Windows it fails while another thread reads the target."""
+    for attempt in range(50):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.02)
+
+
 def _write_json(path: Path, value: Any) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    _replace(tmp, path)
 
 
 def set_active(data_dir: Path, run: str | None) -> dict:

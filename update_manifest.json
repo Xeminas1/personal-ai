@@ -1,6 +1,6 @@
 {
   "version": "0.9.65",
-  "notes": "Fixes XemAi wrongly saying its weights can't be trained: training questions get a factual app-generated answer with live status, and the self-description now says weights change only through the owner's 'weights' commands. No new permissions or data changes; preserves chats, memory, credentials and pairing.",
+  "notes": "Fixes XemAi wrongly saying its weights can't be trained: training questions get a factual app-generated answer with live status, and the self-description now says weights change only through the owner's 'weights' commands. Also fixes a Windows race that could stop a scoreboard or training job while its status was checked. No new permissions or data changes; preserves chats, memory, credentials and pairing.",
   "files": [
     {
       "path": ".github/workflows/developer-mode-tests.yml",
@@ -15,7 +15,7 @@
     {
       "path": "README.md",
       "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.65/README.md",
-      "sha256": "593095f62eed216480f361ab14062b8ef1bb3e46c4498b5bac02f2e1d30f87fc"
+      "sha256": "366d0bdcda79a7e05d39241c9cd258a3bb289d183f2f60f3cc9a8e10a752cc42"
     },
     {
       "path": "XemAi.pyw",
@@ -865,7 +865,7 @@
     {
       "path": "app/weight_training.py",
       "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.65/app/weight_training.py",
-      "sha256": "8fdd42a10a4e87bb9edef483db29553fa2374542877ee9ef61ee6c4794cb78cf"
+      "sha256": "e8bef25e4b1d69e9c3ba989b2d3f03b7bd9828cb0b9d88f6c83cb54d6a337688"
     },
     {
       "path": "training/__init__.py",
@@ -890,7 +890,7 @@
     {
       "path": "test_weight_training.py",
       "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.65/test_weight_training.py",
-      "sha256": "1a792008ca8e90bdf9eb34dde28c248051a5906748bebe732174c0c31af8a88a"
+      "sha256": "6506fb0f26934c5ad9bb3cdf77e11d85d6be4766e24b864af5a78574a038c809"
     },
     {
       "path": "test_weight_tuning_pipeline.py",
@@ -909,8 +909,8 @@
     },
     {
       "path": "app/scoreboard.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.64/app/scoreboard.py",
-      "sha256": "511eeec583b0997e6051a454eafc92a413611a6c89c2e54cb4b3a9eba4a33a96"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.65/app/scoreboard.py",
+      "sha256": "7e951abde04d7bfb59e745b5506d240d08d7966a8f4cf9151f9158131bba685b"
     },
     {
       "path": "app/scoreboard_tasks.py",
@@ -919,8 +919,8 @@
     },
     {
       "path": "test_scoreboard.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.64/test_scoreboard.py",
-      "sha256": "a9cf11a4cf6284279a198e73739d76b7e815de6b66a5c5906385e3fab0f6f7ad"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.65/test_scoreboard.py",
+      "sha256": "70829928e5fc5e3565773e5416831120c4e0f9e0cbf2a8f778e93f6f8eaafe64"
     }
   ]
 }

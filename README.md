@@ -17,6 +17,7 @@
 
 - XemAi kept answering "can you self train?" and "can we change your weights?" with "No". Its built-in self-description still said its weights never change, which was true before v0.9.61 added owner-controlled training. That text is corrected.
 - Those questions are now answered by the app itself, not the model, so even the laptop's small model can't get them wrong. The answer explains the `teach:` and `weights` commands and shows live status (examples collected, setup, training runs), or says when the PC can't be reached.
+- Fixes a Windows-only race where checking `scoreboard` (or `weights`) while a job was saving progress could occasionally stop that job.
 - No new permissions or data changes. Chats, memories, credentials, `config.json` and hybrid pairing are preserved by the updater.
 
 ## v0.9.64 — Model scoreboard

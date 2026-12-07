@@ -398,7 +398,8 @@ class WorkerEndpointTests(unittest.TestCase):
             if self.call("/api/scoreboard/status")[1]["current"].get("stage") == "finished":
                 break
             time.sleep(0.1)
-        self.assertEqual(self.call("/api/scoreboard/status")[1]["current"].get("stage"), "finished")
+        current = self.call("/api/scoreboard/status")[1]["current"]
+        self.assertEqual(current.get("stage"), "finished", current)
         entries = self.call("/api/scoreboard/status")[1]["latest"]["entries"]
         self.assertEqual(entries[0]["model"], "dumb:1b")
         self.assertEqual(self.call("/api/scoreboard/run", {"models": "dumb"})[0], 400)

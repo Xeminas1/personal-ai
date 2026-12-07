@@ -364,9 +364,8 @@ class TrainingQuestionTests(unittest.TestCase):
             self.assertFalse(wt.asks_about_training(text), text)
 
     def test_answer_is_factual_with_live_status_or_graceful_when_pc_off(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             db, _, _ = make_db(Path(tmp))
-            self.addCleanup(db.close)
             answer = wt.capability_answer(Path(tmp), db, FakeExecutor())
             self.assertTrue(answer.startswith("Yes."))
             for phrase in ("weights setup", "weights train", "weights rollback", "teach:", "1.9 → 1.4"):
@@ -377,6 +376,7 @@ class TrainingQuestionTests(unittest.TestCase):
                     raise RuntimeError("worker unreachable")
 
             answer = wt.capability_answer(Path(tmp), db, Off())
+            db.close()
             self.assertIn("couldn't reach the PC", answer)
             self.assertIn("Examples collected so far: 0", answer)
 
@@ -393,11 +393,10 @@ class TrainingQuestionTurnTests(unittest.TestCase):
     def test_backend_answers_without_asking_the_model(self):
         from app import gui_backend
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             data = root / "data"
             db = Database(data / "personal_ai.db")
-            self.addCleanup(db.close)
             user = db.create_user("Owner")
             chat = db.create_chat(user["id"], "t")["id"]
             backend = gui_backend.ChatBackend.__new__(gui_backend.ChatBackend)
@@ -419,5 +418,6 @@ class TrainingQuestionTurnTests(unittest.TestCase):
             with patch.object(gui_backend, "BASE_DIR", root), patch.object(gui_backend, "DATA_DIR", data), \
                  patch.object(gui_backend, "build_llm_client", return_value=NoModel()):
                 answer = backend.send(chat, "can you self train")
+            db.close()
             self.assertTrue(answer.startswith("Yes."), answer)
             self.assertIn("weights train", answer)
