@@ -347,3 +347,77 @@ class WorkerEndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrainingQuestionTests(unittest.TestCase):
+    YES = ["can you self train", "can we change your weights", "Can XemAi train itself?",
+           "i thought we where able to change your weights, through an earlier update?",
+           "how do I train you", "is it possible to train you?", "do you think you should be able to self train?"]
+    NO = ["can you train me for a 10k run", "how do I train my dog", "what weights should I lift",
+          "should you change your weights every week at the gym", "can you explain fine-tuning",
+          "teach: canberra", "weights train", "can you help me change the weights in my neural net code"]
+
+    def test_detection(self):
+        for text in self.YES:
+            self.assertTrue(wt.asks_about_training(text), text)
+        for text in self.NO:
+            self.assertFalse(wt.asks_about_training(text), text)
+
+    def test_answer_is_factual_with_live_status_or_graceful_when_pc_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db, _, _ = make_db(Path(tmp))
+            self.addCleanup(db.close)
+            answer = wt.capability_answer(Path(tmp), db, FakeExecutor())
+            self.assertTrue(answer.startswith("Yes."))
+            for phrase in ("weights setup", "weights train", "weights rollback", "teach:", "1.9 → 1.4"):
+                self.assertIn(phrase, answer)
+
+            class Off:
+                def status(self):
+                    raise RuntimeError("worker unreachable")
+
+            answer = wt.capability_answer(Path(tmp), db, Off())
+            self.assertIn("couldn't reach the PC", answer)
+            self.assertIn("Examples collected so far: 0", answer)
+
+    def test_stale_denials_removed_from_self_description(self):
+        from app import prompts, self_knowledge
+
+        text = Path(prompts.__file__).read_text(encoding="utf-8") + Path(self_knowledge.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("it does not train or\n  fine-tune the model weights", text)
+        self.assertNotIn("are not\n  fine-tuned by XemAi's current feedback mechanism", text)
+        self.assertIn("weights train", text)
+
+
+class TrainingQuestionTurnTests(unittest.TestCase):
+    def test_backend_answers_without_asking_the_model(self):
+        from app import gui_backend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            db = Database(data / "personal_ai.db")
+            self.addCleanup(db.close)
+            user = db.create_user("Owner")
+            chat = db.create_chat(user["id"], "t")["id"]
+            backend = gui_backend.ChatBackend.__new__(gui_backend.ChatBackend)
+            backend.logger = logging.getLogger("t")
+            backend.config = {"model": "qwen3:8b", "auto_memory": False}
+
+            class NoModel:
+                is_hybrid = False
+                worker_client = None
+                model = "qwen3:1.7b"
+
+                def discover_runtime_model(self, **_):
+                    return {"model": self.model, "compute": "local_host"}
+
+                def __getattr__(self, name):
+                    raise AssertionError(f"model should not be used: {name}")
+
+            backend.llm = NoModel()
+            with patch.object(gui_backend, "BASE_DIR", root), patch.object(gui_backend, "DATA_DIR", data), \
+                 patch.object(gui_backend, "build_llm_client", return_value=NoModel()):
+                answer = backend.send(chat, "can you self train")
+            self.assertTrue(answer.startswith("Yes."), answer)
+            self.assertIn("weights train", answer)

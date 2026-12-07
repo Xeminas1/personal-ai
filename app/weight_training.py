@@ -44,6 +44,60 @@ TEACH = re.compile(r"(?is)^\s*teach\s*:\s*(.+?)\s*$")
 WEIGHTS = re.compile(r"(?i)^\s*weights(?:\s+(status|setup|train|rollback|use\s+r[1-9]\d{0,4}))?\s*$")
 
 
+# Questions about XemAi's own ability to train / change its weights. Answered by
+# the application (not the model) so a small model can't deny a real feature.
+_ABOUT_TRAINING = re.compile(
+    r"(?i)^(?!\s*(?:teach\s*:|weights\b)).{0,80}?"
+    r"(?:\b(?:can|could|do|does|are|is|will|would|did)\s+(?:you|xemai|we|i)\b.{0,40}?"
+    r"(?:self[- ]?train|train\s+(?:you\b|your|yourself|its|xemai)|fine[- ]?tune\s+(?:you|yourself|your|xemai)"
+    r"|change\s+(?:your|its|xemai'?s?)\s+(?:own\s+|model\s+)?weights|update\s+(?:your|its)\s+(?:own\s+)?weights"
+    r"|learn\s+permanently|retrain\s+(?:you|yourself|your|xemai))"
+    r"|\bself[- ]?train"
+    r"|\b(?:able|ability|possible)\s+to\s+(?:change|train|update|retrain|fine[- ]?tune)\s+"
+    r"(?:you\b|yourself|xemai|(?:your|its)\s+(?:own\s+|model\s+)?weights)"
+    r"|\bhow\s+(?:do|can)\s+(?:i|we)\s+(?:train|fine[- ]?tune|retrain)\s+(?:you|xemai|your)"
+    r"|\b(?:your|xemai'?s)\s+(?:own\s+|model\s+)?weights\s+(?:be\s+)?(?:changed|trained|updated)"
+    r")",
+)
+# Gym talk ("change your weights each week") is not about XemAi's model.
+_GYM = re.compile(r"(?i)\b(?:gym|lift(?:ing)?|workout|reps?|sets?|kg|lbs?|dumbbells?|barbells?|squat|bench|deadlift|muscle)\b")
+
+
+def asks_about_training(text: str) -> bool:
+    q = " ".join(str(text or "").replace("’", "'").split())
+    return 3 < len(q) <= 220 and bool(_ABOUT_TRAINING.search(q)) and not _GYM.search(q)
+
+
+def capability_answer(data_dir: Path, db, executor) -> str:
+    """Factual answer about owner-controlled weight training, with live status."""
+    lines = [
+        "Yes. Since v0.9.61 my model weights can be trained, but only when you start it with "
+        "commands. I never train or switch models by myself.",
+        "",
+        "• `teach: <the right answer>` saves a correction for my last reply (replies you rate 9-10 count too).",
+        "• `weights setup` installs the training tools on your PC (once).",
+        f"• `weights train` trains a new version from your examples (needs at least {MIN_EXAMPLES}).",
+        "• A new version is only offered if it beats the current model on examples it never saw, without "
+        "getting worse at general questions. `weights use rN` switches to it; `weights rollback` undoes that.",
+        "",
+        "Training runs on your PC's GPU and improves the PC's model; the laptop's small model isn't trained.",
+    ]
+    try:
+        examples = len(collect_examples(data_dir, db))
+    except Exception:
+        examples = None
+    try:
+        status = executor.status()
+        lines.append("")
+        lines.append(_format_status(status, examples if examples is not None else 0))
+    except Exception:
+        if examples is not None:
+            lines.append("")
+            lines.append(f"Examples collected so far: {examples}. (I couldn't reach the PC to check setup "
+                         "and training runs; type `weights` when it's on.)")
+    return "\n".join(lines)
+
+
 def is_command(text: str) -> bool:
     return bool(TEACH.match(str(text or ""))) or bool(WEIGHTS.match(str(text or "")))
 

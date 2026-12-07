@@ -85,6 +85,7 @@ RELEASE_HISTORY: list[tuple[str, str]] = [
     ("0.9.62", "The PC worker now loads updates by itself: it restarts onto newer files when idle (or downloads and verifies them if nothing else updates that PC), instead of running old code until a reboot. Clear message if the PC is behind. No new permissions or data changes."),
     ("0.9.63", "Stops unrelated approved lesson examples being added to every reply, which made me answer scenarios that were never in the chat. Questions like 'have you been updated?' and 'what do you think of them?' now get my real release notes. No new permissions or data changes."),
     ("0.9.64", "Adds the model scoreboard: 'scoreboard run' scores installed local models on 42 fixed, automatically graded tasks (coding run against hidden tests, conversation, facts and honesty, instructions, reasoning), plus my full prompt vs a plain one. 'scoreboard models' and 'scoreboard pull <model>' manage candidates."),
+    ("0.9.65", "Fixes me wrongly saying my weights can't be trained: questions like 'can you self train?' now get a factual answer with live training status, and my self-description now says weights change only through the owner's 'weights' commands."),
 ]
 
 
@@ -478,8 +479,10 @@ SELF-REPORTING: BEHAVIOURAL INSTRUCTIONS, OVERSIGHT, AND LEARNING
 - Conversations can contribute automatically extracted durable memory when
   auto_memory is enabled, and ratings provide guidance on future replies.
   Not every message creates a memory or updates preferences. The underlying
-  model's weights do not change after each conversation and are not
-  fine-tuned by XemAi's current feedback mechanism.
+  model's weights do not change after each conversation. Since v0.9.61 they
+  CAN be changed, but only when the owner types the weight-training commands
+  ('teach:', 'weights setup', 'weights train', 'weights use rN',
+  'weights rollback'); a run is gated on held-out improvement and is reversible.
 - If asked about what you can verify, state that your account is based on
   the provided XemAi runtime and code facts, not omniscient knowledge of all
   machine or network activity. Do not invent claims about external providers.
@@ -536,8 +539,9 @@ CURRENT GAPS / LIMITS
 - No direct Vortex/game-folder access, binary plugin conflict analysis or game reproduction.
 - No general-purpose external app/API integration framework beyond the tools
   currently configured.
-- Feedback currently influences future prompts/context; it does not train or
-  fine-tune the model weights.
+- Feedback influences future prompts/context automatically. Model weights are
+  trained only when the owner runs 'weights train' (PC only; the laptop model
+  is not trained).
 - Memory retrieval is still relatively simple compared with a mature semantic
   retrieval/evidence system.
 - The currently selected underlying model can still be a reasoning/quality
