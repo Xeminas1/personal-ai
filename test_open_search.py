@@ -134,7 +134,7 @@ class SourceParsingTests(unittest.TestCase):
 class ChoiceAndMergeTests(unittest.TestCase):
     def test_sources_follow_the_question(self):
         c = open_search.choose_sources
-        self.assertEqual(c("What is the capital of Australia?"), ["wikipedia", "gov_uk"])
+        self.assertEqual(c("What is the capital of Australia?"), ["wikipedia"])  # GOV.UK only for UK topics
         self.assertEqual(c("python TypeError list index"), ["stack_overflow", "github", "wikipedia"])
         self.assertEqual(c("does creatine help muscle strength")[0], "pubmed")
         self.assertIn("gov_uk", c("how do I renew my UK passport"))
@@ -144,7 +144,7 @@ class ChoiceAndMergeTests(unittest.TestCase):
         with patch.object(open_search, "_get", fake_get(fail=("gov.uk",))):
             log = logging.getLogger("open-search-test")
             with self.assertLogs(log, "INFO") as seen:
-                result = open_search.search("What is the capital of Australia?", 5, logger=log)
+                result = open_search.search("What is the capital of Australia in the UK sense?", 5, logger=log)
         self.assertEqual(result["failed"], ["gov_uk"])
         self.assertEqual(result["results"][0]["url"], "https://en.wikipedia.org/wiki/Canberra")
         self.assertIn("failed=gov_uk", seen.output[0])
@@ -152,13 +152,33 @@ class ChoiceAndMergeTests(unittest.TestCase):
     def test_interleaves_sources_and_dedupes(self):
         with patch.object(open_search, "_get", fake_get()):
             result = open_search.search("python flatten list", 4)
-        self.assertEqual([r["source"] for r in result["results"]][:3], ["stack_overflow", "github", "wikipedia"])
+        # The fake GitHub hit ("Run LLMs") mentions none of the keywords, so it is dropped.
+        self.assertEqual(result["results"][0]["source"], "stack_overflow")
+        self.assertNotIn("github", [r["source"] for r in result["results"]])
         urls = [r["url"] for r in result["results"]]
         self.assertEqual(len(urls), len(set(urls)))
         self.assertLessEqual(len(urls), 4)
 
+    def test_keywords_are_searched_and_irrelevant_results_dropped(self):
+        # Owner's live /webtest (2026-12-11): searching the whole question returned
+        # "Question — Wikipedia" and unrelated GOV.UK pages, with Canberra last.
+        self.assertEqual(open_search.search_text("What is the capital of Australia?"), "capital Australia")
+        asked = []
+        rows = {
+            "wikipedia": [{"title": "Question — Wikipedia", "url": "u1", "content": "An utterance asking for information"},
+                          {"title": "Australian Capital Territory — Wikipedia", "url": "u2",
+                           "content": "Home to the national capital of Australia"},
+                          {"title": "Canberra — Wikipedia", "url": "u3", "content": "Canberra is the capital city of Australia"},
+                          {"title": "Australia — Wikipedia", "url": "u4", "content": "A country"}],
+        }
+        fake = {"wikipedia": lambda q, n: asked.append(q) or rows["wikipedia"]}
+        with patch.dict(open_search.SOURCES, fake):
+            result = open_search.search("What is the capital of Australia?", 5)
+        self.assertEqual(asked, ["capital Australia"])
+        self.assertEqual([r["url"] for r in result["results"]], ["u2", "u3", "u4"])
+
     def test_all_sources_down_is_a_clear_error(self):
-        with patch.object(open_search, "_get", fake_get(fail=("wikipedia", "gov.uk"))):
+        with patch.object(open_search, "_get", fake_get(fail=("wikipedia",))):
             with self.assertRaises(open_search.SourceError) as caught:
                 open_search.search("capital of Australia", 3)
         self.assertIn("None of XemAi's search sources", str(caught.exception))
