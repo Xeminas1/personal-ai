@@ -97,6 +97,19 @@ class RunnerTests(unittest.TestCase):
             path.unlink()
         self.assertIn("No tests found", code_runner.run(self.ws, "tests", ".")["summary"])
 
+    def test_sub_folders_work_like_normal_python(self):
+        app = self.ws / "proj"
+        app.mkdir()
+        (app / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+        (app / "main.py").write_text("from calc import add\nprint(add(2, 3))\n", encoding="utf-8")
+        (app / "test_calc.py").write_text(
+            "import unittest\nfrom calc import add\n\nclass T(unittest.TestCase):\n"
+            "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n", encoding="utf-8")
+        script = code_runner.run(self.ws, "script", "proj/main.py")
+        self.assertEqual((script["exit_code"], script["stdout"].strip()), (0, "5"), script)
+        tests = code_runner.run(self.ws, "tests", "proj")
+        self.assertEqual(tests["summary"], "1 test(s): all passed.", tests)
+
     def test_targets_must_be_inside_workspace(self):
         for bad in ("../data/secrets.json", "missing.py", str(self.secret)):
             with self.assertRaises(ValueError):
@@ -182,6 +195,105 @@ class BuildTurnTests(unittest.TestCase):
         self.assertIn("BUILD WORKSPACE", prompt)
         self.assertEqual(plain_rounds, 6)
         self.assertNotIn("BUILD WORKSPACE", plain_prompt)
+
+
+PRIMES_REPLY = """Here is the script:
+
+```python
+def first_primes(n):
+    found = []
+    candidate = 2
+    while len(found) < n:
+        if all(candidate % p for p in found):
+            found.append(candidate)
+        candidate += 1
+    return found
+
+
+if __name__ == "__main__":
+    print(first_primes(10))
+```
+
+And the tests:
+
+```python
+import unittest
+from primes import first_primes
+
+
+class PrimeTests(unittest.TestCase):
+    def test_first_ten(self):
+        self.assertEqual(first_primes(10), [2, 3, 5, 7, 11, 13, 17, 19, 23, 29])
+```
+
+Would you like me to run it for you?"""
+
+
+class BuildEnforcementTests(unittest.TestCase):
+    """A reply that only talks about code must never pass as checked code."""
+
+    def setUp(self):
+        from app import gui_backend
+
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        patcher = patch("app.tools.load_config", return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.tools = ToolRegistry(base_dir=root, data_dir=root / "data", logger=logging.getLogger("enforce"))
+        self.backend = gui_backend.ChatBackend.__new__(gui_backend.ChatBackend)
+        self.backend.logger = logging.getLogger("enforce")
+        self.backend.config = {}
+
+    def answer(self, replies, act=None):
+        calls = []
+
+        class Model:
+            def agent_chat(inner, messages, *, tool_registry, max_tool_rounds):
+                calls.append(messages)
+                if act and len(calls) in act:
+                    act[len(calls)](tool_registry)
+                return replies[min(len(calls), len(replies)) - 1]
+
+        result = self.backend._build_answer(Model(), [{"role": "user", "content": "build"}],
+                                            self.tools, self.tools, 1, "t")
+        return result, calls
+
+    def test_model_that_never_runs_code_gets_its_code_run_by_xemai(self):
+        result, calls = self.answer([PRIMES_REPLY])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][-1]["content"], code_runner.BUILD_RETRY)
+        self.assertIn("Checked by XemAi", result)
+        self.assertIn("[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]", result)
+        self.assertIn("1 test(s): all passed.", result)
+        saved = list((self.tools.workspace / "xemai_build").glob("*/primes.py"))
+        self.assertEqual(len(saved), 1)
+        self.assertTrue((saved[0].parent / "test_main.py").exists())
+
+    def test_broken_code_is_reported_as_broken(self):
+        result, _ = self.answer(["```python\nprint(1/0)\n```"])
+        self.assertIn("Exited with code 1", result)
+        self.assertIn("ZeroDivisionError", result)
+
+    def test_reply_without_code_is_flagged_as_unchecked(self):
+        result, _ = self.answer(["I've created a script with unit tests. Want me to run it?"])
+        self.assertTrue(result.endswith(code_runner.NOTHING_RUN))
+
+    def test_no_note_when_the_model_runs_code(self):
+        def run(registry):
+            registry.execute("workspace_write", {"path": "a.py", "content": "print('ok')\n"})
+            registry.execute("run_python", {"path": "a.py"})
+
+        result, calls = self.answer(["Ran a.py: ok"], act={1: run})
+        self.assertEqual((result, len(calls)), ("Ran a.py: ok", 1))
+        result, calls = self.answer(["Talk only.", "Saved and ran a.py: ok"], act={2: run})
+        self.assertEqual((result, len(calls)), ("Saved and ran a.py: ok", 2))
+
+    def test_write_tool_is_offered_for_code_requests(self):
+        description = next(t["function"]["description"] for t in self.tools.definitions()
+                           if t["function"]["name"] == "workspace_write")
+        self.assertIn("write, build or fix code", description)
 
 
 if __name__ == "__main__":

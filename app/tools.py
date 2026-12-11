@@ -703,7 +703,7 @@ class ToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "workspace_write",
-                    "description": "Create or replace a UTF-8 text file inside the local workspace. Only use when the user asks to create or change a file.",
+                    "description": "Create or replace a UTF-8 text file inside the local workspace. Use when the user asks to create or change a file, or to write, build or fix code (save it here, then run it).",
                     "parameters": {
                         "type": "object",
                         "properties": {
