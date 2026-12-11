@@ -88,6 +88,7 @@ RELEASE_HISTORY: list[tuple[str, str]] = [
     ("0.9.65", "Fixes me wrongly saying my weights can't be trained: questions like 'can you self train?' now get a factual answer with live training status, and my self-description now says weights change only through the owner's 'weights' commands."),
     ("0.9.66", "Fixes PC replies failing since Ollama 0.40 (context too small for my instructions), so the PC answers again whenever it is on. PC default model is now qwen3:8b; 'scoreboard use <model>' and 'scoreboard laptop use <model>' choose models. Scoreboard: 56 tasks, scored with and without my instructions."),
     ("0.9.67", "Web search no longer needs Ollama's paid cloud service: I search Wikipedia, GOV.UK, PubMed, arXiv, Crossref, Stack Overflow and GitHub directly, with no key. I can't search news, shops or the general web yet."),
+    ("0.9.68", "'/webtest' now runs a real search in chat, and 'try again' or 'give it a go' after talking about search actually searches, instead of repeating an earlier failure. I no longer treat a tool as broken just because it failed earlier in a chat."),
 ]
 
 

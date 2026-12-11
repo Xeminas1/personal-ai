@@ -202,3 +202,115 @@ class ToolWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SearchRetryTests(unittest.TestCase):
+    """Replays the owner's 2026-12-11 chat shape with invented wording."""
+
+    FAILED = ("It seems I'm currently unable to perform live web searches due to a subscription limitation. "
+              "Would you like me to help with something else?")
+
+    def test_detection(self):
+        from app import search_retry as sr
+
+        for text in ["/webtest", "web test", "test search", "Test the web search"]:
+            self.assertTrue(sr.is_webtest(text), text)
+        self.assertFalse(sr.is_webtest("what is a web test in software"))
+        history = [{"role": "user", "content": "What are you able to see online?"},
+                   {"role": "assistant", "content": "I can search the web. Want a demo?"}]
+        for text in ["give it ago now".replace("ago", "a go"), "Yeah go for it", "try again", "ok search now please",
+                     "give it a go now"]:
+            self.assertEqual(sr.retry_target(text, history), ("demo", ""), text)
+        asked = [{"role": "user", "content": "How much protein should I eat to build muscle?"},
+                 {"role": "assistant", "content": self.FAILED}]
+        self.assertEqual(sr.retry_target("try again now", asked),
+                         ("research", "How much protein should I eat to build muscle?"))
+        # Not about searching: an ordinary "go for it" is left to the model.
+        chat = [{"role": "user", "content": "Shall I book the trip?"}, {"role": "assistant", "content": "Sounds fun!"}]
+        self.assertEqual(sr.retry_target("go for it", chat), ("", ""))
+        self.assertEqual(sr.retry_target("what's the weather like", history), ("", ""))
+
+    def backend(self, root):
+        from app import gui_backend
+        from app.database import Database
+
+        db = Database(root / "data" / "personal_ai.db")
+        user = db.create_user("Owner")
+        chat = db.create_chat(user["id"], "t")["id"]
+        backend = gui_backend.ChatBackend.__new__(gui_backend.ChatBackend)
+        backend.logger = logging.getLogger("retry")
+        backend.config = {"model": "qwen3:8b", "auto_memory": False}
+        return db, chat, backend
+
+    def test_owner_conversation_now_searches_instead_of_repeating_failure(self):
+        from app import gui_backend
+
+        class NoModel:
+            is_hybrid = False
+            worker_client = None
+            model = "qwen3:8b"
+
+            def discover_runtime_model(self, **_):
+                return {"model": self.model, "compute": "local_host"}
+
+            def __getattr__(self, name):
+                raise AssertionError(f"model should not be asked: {name}")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            db, chat, backend = self.backend(root)
+            db.add_message(chat, "user", "What are you able to see online?")
+            db.add_assistant_message(chat, "I can search the web. Want me to demonstrate?", compute_source="remote_worker")
+            db.add_message(chat, "user", "Yeah go for it")
+            db.add_assistant_message(chat, self.FAILED, compute_source="remote_worker")
+            backend.llm = NoModel()
+            with patch.object(gui_backend, "BASE_DIR", root), patch.object(gui_backend, "DATA_DIR", root / "data"), \
+                 patch.object(gui_backend, "build_llm_client", return_value=NoModel()), \
+                 patch("app.tools.load_config", return_value={}), \
+                 patch.object(open_search, "_get", fake_get()):
+                demo = backend.send(chat, "give it a go now")
+                test = backend.send(chat, "/webtest")
+            db.close()
+        for reply in (demo, test):
+            self.assertIn("Search is working", reply)
+            self.assertIn("https://en.wikipedia.org/wiki/Canberra", reply)
+            self.assertNotIn("subscription limitation", reply.lower())
+
+    def test_retry_with_earlier_question_researches_it(self):
+        from app import gui_backend
+
+        seen = {}
+
+        class Model:
+            is_hybrid = False
+            worker_client = None
+            model = "qwen3:8b"
+
+            def discover_runtime_model(self, **_):
+                return {"model": self.model, "compute": "local_host"}
+
+            def agent_chat(self, messages, **_):
+                seen["prompt"] = "\n".join(str(m.get("content")) for m in messages)
+                return "Answer with sources."
+
+            def chat(self, messages, *, json_mode=False):
+                return json.dumps({"memories": []}) if json_mode else "Answer with sources."
+
+            def local_review(self, *a, **k):
+                return None
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            db, chat, backend = self.backend(root)
+            db.add_message(chat, "user", "Which city is the capital of Australia and why was it chosen?")
+            db.add_assistant_message(chat, self.FAILED, compute_source="remote_worker")
+            backend.llm = Model()
+            with patch.object(gui_backend, "BASE_DIR", root), patch.object(gui_backend, "DATA_DIR", root / "data"), \
+                 patch.object(gui_backend, "build_llm_client", return_value=Model()), \
+                 patch("app.tools.load_config", return_value={}), \
+                 patch.object(open_search, "_get", fake_get()), \
+                 patch.object(ToolRegistry, "web_fetch", side_effect=ToolError("offline test")):
+                backend.send(chat, "try again now")
+            db.close()
+        self.assertIn("SEARCH RETRY", seen["prompt"])
+        self.assertIn("en.wikipedia.org/wiki/Canberra", seen["prompt"])
