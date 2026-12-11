@@ -61,7 +61,10 @@ class TeacherReviewTests(unittest.TestCase):
         self.chat_id = self.db.create_chat(user["id"], "Study routine")["id"]
         self.backend = gui_backend.ChatBackend.__new__(gui_backend.ChatBackend)
         self.backend.config = {"model": "qwen3:8b", "auto_memory": False,
-                               "teacher_enabled": True, "teacher_review_mode": "legacy", "teacher_min_answer_chars": 280}
+                               "teacher_enabled": True, "teacher_review_mode": "legacy", "teacher_min_answer_chars": 280,
+                               # Since v0.9.67 search needs no key, so "no Ollama key" no
+                               # longer means "no research"; these tests are about review only.
+                               "evidence_research_mode": "off"}
         self.backend.logger = logging.getLogger("teacher-review-test")
         self.client = TeacherModel({"ok": True, "answer": REVIEWED, "model": "qwen3:30b"})
 

@@ -19,7 +19,7 @@ from .agent_team import (
 from .ai_watch import chat_command as ai_watch_chat_command
 from .github_bridge import chat_command as github_bridge_chat_command, is_command as is_bridge_command
 from .github_bridge_auto import status as private_bridge_status
-from . import scoreboard
+from . import scoreboard, search_retry
 from .weight_training import (
     is_command as is_weights_command, command as weights_command,
     LocalExecutor as WeightsLocalExecutor, WorkerExecutor as WeightsWorkerExecutor,
@@ -658,6 +658,32 @@ class ChatBackend:
                     status_callback(None)
                 return response
 
+            if record_user and not parsed_attachments and search_retry.is_webtest(query_text):
+                response = search_retry.live_check(ToolRegistry(BASE_DIR, DATA_DIR, self.logger))
+                worker_db.add_assistant_message(chat_id, response, compute_source="application")
+                assistant_recorded = True
+                if status_callback:
+                    status_callback(None)
+                return response
+
+            if record_user and not parsed_attachments:
+                earlier = [r for r in worker_db.get_recent_messages(chat_id, limit=14)
+                           if r.get("role") in {"user", "assistant"}]
+                if earlier and earlier[-1].get("role") == "user" and earlier[-1].get("content") == stored_user_text:
+                    earlier = earlier[:-1]
+                retry_kind, retry_question = search_retry.retry_target(query_text, earlier)
+            else:
+                retry_kind, retry_question = "", ""
+            if retry_kind == "demo":
+                if status_callback:
+                    status_callback("Searching reputable sources")
+                response = search_retry.live_check(ToolRegistry(BASE_DIR, DATA_DIR, self.logger))
+                worker_db.add_assistant_message(chat_id, response, compute_source="application")
+                assistant_recorded = True
+                if status_callback:
+                    status_callback(None)
+                return response
+
             if record_user and not parsed_attachments and asks_about_weight_training(query_text):
                 response = weights_capability_answer(
                     DATA_DIR, worker_db, self._weights_executor(),
@@ -1086,7 +1112,18 @@ class ChatBackend:
                 query_text if watch_linked
                 else research_query_for_turn(query_text, previous_user_messages)
             )
-            if research_query != query_text:
+            if retry_kind == "research":
+                research_query = retry_question
+                messages.append({
+                    "role": "system",
+                    "content": (
+                        "SEARCH RETRY: The user asked you to try searching again for their earlier "
+                        f"question: {retry_question[:400]!r}. Fresh search results are provided below; "
+                        "answer that question from them. Earlier messages saying search was unavailable "
+                        "are out of date; do not repeat them."
+                    ),
+                })
+            elif research_query != query_text:
                 messages.append({
                     "role": "system",
                     "content": (
@@ -1112,7 +1149,7 @@ class ChatBackend:
                 tools.web_allowed
                 and tools.web_search_enabled
                 and research_mode != "off"
-                and should_research_query(query_text)
+                and (should_research_query(query_text) or retry_kind == "research")
                 and (not dialogue_kind or explicit_independent_research(query_text))
                 and not internal_audit
                 and (not inventory_kind or asks_for_external_research(query_text))
