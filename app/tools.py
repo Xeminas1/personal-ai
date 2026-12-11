@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import open_search
 from .secrets import load_ollama_api_key
 from .config import load_config
 from .developer_projects import DeveloperProjects
@@ -194,6 +195,10 @@ _REPUTABLE_DOMAINS = {
     "pnas.org": (100, "Peer-reviewed scientific journal"),
     "royalsocietypublishing.org": (98, "Peer-reviewed scientific journal"),
     "arxiv.org": (70, "Academic preprint repository"),
+    "doi.org": (95, "Published research (DOI)"),
+    "en.wikipedia.org": (80, "Wikipedia (encyclopedia; check its cited sources)"),
+    "stackoverflow.com": (72, "Stack Overflow (community answers, accepted)"),
+    "github.com": (66, "GitHub project"),
     "ietf.org": (104, "Internet standards body"),
     "rfc-editor.org": (104, "Internet standards publication"),
     "sec.gov": (108, "US financial regulator"),
@@ -571,7 +576,13 @@ class ToolRegistry:
 
     @property
     def web_search_enabled(self) -> bool:
-        return bool(load_ollama_api_key(self.data_dir))
+        # XemAi's own keyless search is always available; the Ollama cloud
+        # service is optional ('search_provider': 'ollama' in config.json).
+        return True
+
+    @staticmethod
+    def search_provider() -> str:
+        return str(load_config().get("search_provider") or "open").strip().lower()
 
     def status_lines(self) -> list[str]:
         return [
@@ -579,15 +590,12 @@ class ToolRegistry:
             "current_time: enabled",
             "web_fetch: enabled (direct HTTPS/HTTP page fetch)",
             (
-                "web_search: configured (run /webtest to verify connection)"
-                if self.web_search_enabled
-                else "web_search: disabled (run /websetup to configure)"
+                "web_search: enabled (XemAi's own keyless search of reputable sources: Wikipedia, GOV.UK, "
+                "PubMed, arXiv, Crossref, Stack Overflow, GitHub; no news, shops or general web)"
+                if self.search_provider() != "ollama"
+                else "web_search: Ollama cloud search, falling back to XemAi's own search"
             ),
-            (
-                "evidence_research: enabled (reputable-source ranking + verbatim quote extraction)"
-                if self.web_search_enabled
-                else "evidence_research: unavailable until web_search is configured"
-            ),
+            "evidence_research: enabled (reputable-source ranking + verbatim quote extraction)",
             "workspace_list: enabled",
             "workspace_read: enabled",
             "ai_watch_report: read-only official-source technology update findings",
@@ -928,33 +936,39 @@ class ToolRegistry:
         return True, "Ollama web search connection verified."
 
     def test_saved_web_search(self) -> tuple[bool, str]:
-        key = load_ollama_api_key(self.data_dir)
-        if not key:
-            return False, "No Ollama API key is configured. Run /websetup."
-        return self.test_web_search_key(key)
+        if self.search_provider() == "ollama":
+            key = load_ollama_api_key(self.data_dir)
+            if not key:
+                return False, "No Ollama API key is configured. Run /websetup."
+            return self.test_web_search_key(key)
+        try:
+            result = open_search.search("Canberra Australia capital", 2, logger=self.logger)
+        except open_search.SourceError as e:
+            return False, str(e)
+        ok = bool(result["results"])
+        return ok, (f"XemAi's own search works ({len(result['results'])} results"
+                    + (f"; unreachable: {', '.join(result['failed'])}" if result["failed"] else "") + ")."
+                    if ok else "XemAi's own search returned no results.")
 
     def web_search(self, query: str, max_results: int = 5):
-        key = load_ollama_api_key(self.data_dir)
-        if not key:
-            raise ToolError("Web search is not configured. Run /websetup.")
-
-        parsed = self._ollama_web_search_request(
-            key=key,
-            query=query,
-            max_results=max_results,
-        )
-
-        results = parsed.get("results", [])
-        cleaned = []
-        for item in results[:max(1, min(10, int(max_results)))]:
-            cleaned.append(
-                {
-                    "title": item.get("title", ""),
-                    "url": item.get("url", ""),
-                    "content": str(item.get("content", ""))[:3000],
-                }
-            )
-        return {"query": query.strip(), "results": cleaned}
+        if self.search_provider() == "ollama":
+            key = load_ollama_api_key(self.data_dir)
+            if key:
+                try:
+                    parsed = self._ollama_web_search_request(key=key, query=query, max_results=max_results)
+                    cleaned = [{
+                        "title": item.get("title", ""),
+                        "url": item.get("url", ""),
+                        "content": str(item.get("content", ""))[:3000],
+                    } for item in parsed.get("results", [])[:max(1, min(10, int(max_results)))]]
+                    return {"query": query.strip(), "results": cleaned}
+                except ToolError as e:
+                    if self.logger:
+                        self.logger.info("Ollama web search failed; using XemAi's own search | error=%s", str(e)[:200])
+        try:
+            return open_search.search(query, max_results, logger=self.logger)
+        except open_search.SourceError as e:
+            raise ToolError(str(e)) from e
 
     def web_fetch(
         self,
