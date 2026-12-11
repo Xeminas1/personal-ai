@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import open_search
+from . import code_runner, open_search
 from .secrets import load_ollama_api_key
 from .config import load_config
 from .developer_projects import DeveloperProjects
@@ -580,6 +580,11 @@ class ToolRegistry:
         # service is optional ('search_provider': 'ollama' in config.json).
         return True
 
+    @property
+    def code_runner_enabled(self) -> bool:
+        # Owner-approved 2026-12-11; 'code_runner_enabled': false in config.json turns it off.
+        return bool(load_config().get("code_runner_enabled", True))
+
     @staticmethod
     def search_provider() -> str:
         return str(load_config().get("search_provider") or "open").strip().lower()
@@ -596,6 +601,11 @@ class ToolRegistry:
                 else "web_search: Ollama cloud search, falling back to XemAi's own search"
             ),
             "evidence_research: enabled (reputable-source ranking + verbatim quote extraction)",
+            (
+                "run_python / run_tests: enabled (runs workspace Python behind a guard: workspace files only, "
+                "no internet, no other programs, time limit)"
+                if self.code_runner_enabled else "run_python / run_tests: disabled by the owner"
+            ),
             "workspace_list: enabled",
             "workspace_read: enabled",
             "ai_watch_report: read-only official-source technology update findings",
@@ -705,6 +715,33 @@ class ToolRegistry:
                 },
             },
         ]
+
+        if self.code_runner_enabled:
+            tools += [
+                {"type": "function", "function": {
+                    "name": "run_python",
+                    "description": (
+                        "Run a Python file from the workspace and get its printed output, errors and exit code. "
+                        "Use after workspace_write to check code actually works; fix and run again until it does. "
+                        "The code may only use files inside the workspace, cannot use the internet or start other "
+                        "programs, and is stopped after the time limit."),
+                    "parameters": {"type": "object", "properties": {
+                        "path": {"type": "string", "description": "Relative path of a .py file in the workspace"},
+                        "args": {"type": "array", "items": {"type": "string"}, "description": "Command-line arguments"},
+                        "timeout": {"type": "integer", "description": "Seconds, 1-60 (default 20)"},
+                    }, "required": ["path"]},
+                }},
+                {"type": "function", "function": {
+                    "name": "run_tests",
+                    "description": (
+                        "Run unittest tests in the workspace (files named test*.py) and get pass/fail results. "
+                        "Write tests for code you build, run them, and fix the code until they all pass."),
+                    "parameters": {"type": "object", "properties": {
+                        "path": {"type": "string", "description": "Workspace folder to search for tests; default ."},
+                        "timeout": {"type": "integer", "description": "Seconds, 1-60 (default 20)"},
+                    }},
+                }},
+            ]
 
         if self.developer.enabled:
             for name, description, properties, required in [
@@ -819,6 +856,25 @@ class ToolRegistry:
                     str(args.get("path", "")),
                     str(args.get("content", "")),
                 )
+            elif name in {"run_python", "run_tests"} and self.code_runner_enabled:
+                try:
+                    if name == "run_python":
+                        raw_args = args.get("args") or []
+                        result = code_runner.run(
+                            self.workspace, "script", str(args.get("path", "")),
+                            [str(a) for a in raw_args] if isinstance(raw_args, list) else [],
+                            int(args.get("timeout", code_runner.DEFAULT_TIMEOUT) or code_runner.DEFAULT_TIMEOUT),
+                        )
+                    else:
+                        result = code_runner.run(
+                            self.workspace, "tests", str(args.get("path", ".") or "."), None,
+                            int(args.get("timeout", code_runner.DEFAULT_TIMEOUT) or code_runner.DEFAULT_TIMEOUT),
+                        )
+                except ValueError as e:
+                    raise ToolError(str(e)) from e
+                self.logger.info("Code run | tool=%s exit=%s timed_out=%s blocked=%s seconds=%s", name,
+                                 result.get("exit_code"), result.get("timed_out"), len(result.get("blocked") or []),
+                                 result.get("seconds"))
             elif name == "dev_projects" and self.developer.enabled:
                 result = self.developer.projects()
             elif name == "dev_list" and self.developer.enabled:

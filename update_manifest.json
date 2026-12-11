@@ -1,6 +1,6 @@
 {
-  "version": "0.9.69",
-  "notes": "Better search results: keyword queries, GOV.UK only for UK topics, irrelevant results dropped and relevant ones first. XemAi's answer about learning now explains the teach and weights commands. No new permissions; preserves chats, memory, credentials and pairing.",
+  "version": "0.9.70",
+  "notes": "Adds the build workspace: XemAi writes Python, runs it and its tests (run_python, run_tests), reads the errors and fixes the code until it works. Code runs behind a guard: workspace files only, no internet, no other programs, time limit. Owner-approved; turn off with code_runner_enabled false. Preserves chats, memory, credentials and pairing.",
   "files": [
     {
       "path": ".github/workflows/developer-mode-tests.yml",
@@ -14,8 +14,8 @@
     },
     {
       "path": "README.md",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/README.md",
-      "sha256": "e1fb656937e35f49c53546a295a66a819c5b9e8527a12757f0d38bfc92726a5c"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/README.md",
+      "sha256": "c0daf57b684edc6b607dbebd358aab544f94d5638c85d8c588e2d830346dd97a"
     },
     {
       "path": "XemAi.pyw",
@@ -159,8 +159,8 @@
     },
     {
       "path": "app/gui_backend.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/app/gui_backend.py",
-      "sha256": "b83db8901289920e9d5c8b0c8446f0dcc71247905df0900f322764df0492de96"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/app/gui_backend.py",
+      "sha256": "a0fd11c4f016f7c401939beb2ccf5cffd8113ed4dbcd79405bdd6f95a16bf8c3"
     },
     {
       "path": "app/hybrid.py",
@@ -209,8 +209,8 @@
     },
     {
       "path": "app/prompts.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/app/prompts.py",
-      "sha256": "31b83de665a5b811ee95303d6f812a75934b72f4a2ae17de68c2a90ca4dd2822"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/app/prompts.py",
+      "sha256": "cfb9a3e77fad71b7f3fc89b115ca5c38491ec8ad5e6d1dca3ba886e6c4b15cc4"
     },
     {
       "path": "app/rating_adaptation.py",
@@ -229,8 +229,8 @@
     },
     {
       "path": "app/self_knowledge.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/app/self_knowledge.py",
-      "sha256": "3bc26f0936c40455eb03d436fa91b757a4b71e28a491f0abc6deb8e7b0184d99"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/app/self_knowledge.py",
+      "sha256": "a7e9f6c3b8ce3c97d5c2689ab1b95a8f7556f0c0ecc2fa12696af83454abac19"
     },
     {
       "path": "app/skyrim.py",
@@ -254,8 +254,8 @@
     },
     {
       "path": "app/tools.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.67/app/tools.py",
-      "sha256": "5011d04ead07fb52032d92a0242e5f88de631f376bbd4ac38456aff5bc420f65"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/app/tools.py",
+      "sha256": "8a39cf968bcf1b92f67b5dc5b09f042a2a0b103b50bd050a644d3cb08f50a62f"
     },
     {
       "path": "app/updater.py",
@@ -264,8 +264,8 @@
     },
     {
       "path": "app/version.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/app/version.py",
-      "sha256": "80f837a7a47c97c392b0088dde403c89fb8a9c3f9f8fe7711a6e1e06b716f145"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/app/version.py",
+      "sha256": "bcc394c3a8be7758418f67e11ec5a01c8d96482dddb84064bff9a36e9af52508"
     },
     {
       "path": "app/vision.py",
@@ -794,8 +794,8 @@
     },
     {
       "path": "verify_release_manifest.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/verify_release_manifest.py",
-      "sha256": "c5a14b0c2e189dde646a2a0889a95554755e8c10ba245df0a53d9f2465bee504"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/verify_release_manifest.py",
+      "sha256": "ca4288ed079cc59c0d52952d7fda9433a3e68e7371487779fefce72355d94533"
     },
     {
       "path": "app/project_handoff.py",
@@ -809,8 +809,8 @@
     },
     {
       "path": "docs/PROJECT_STATE.md",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/docs/PROJECT_STATE.md",
-      "sha256": "e33a6786f783b23c9e8be0aec6c2ac6c0e4b1975e57ff549a257bd0b069999d3"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/docs/PROJECT_STATE.md",
+      "sha256": "e684d8ca0e1079c88ba26fb49d373641182b4a86806b40f93eab06069b6d4d8a"
     },
     {
       "path": "app/github_bridge_weight.py",
@@ -941,6 +941,21 @@
       "path": "app/search_retry.py",
       "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/app/search_retry.py",
       "sha256": "22633f7d7aa39ad0365786c52166a7386ac2fea4b79edab37fb4bcb073205d42"
+    },
+    {
+      "path": "app/code_runner.py",
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/app/code_runner.py",
+      "sha256": "9d70efb00ae42c61cdfffb274f44257ccb384f68508acc1a5b7bd82b605f6f5e"
+    },
+    {
+      "path": "test_code_runner.py",
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/test_code_runner.py",
+      "sha256": "a85c6c97d0092fc1d603deb41544a5e079d47772e16c224e3d7debc4b927c7a6"
+    },
+    {
+      "path": "docs/BUILD_WORKSPACE.md",
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.70/docs/BUILD_WORKSPACE.md",
+      "sha256": "c3765968b9bf1ca39db96fc98608f5af3e5b8b9e006c9714887b7bce5061b029"
     }
   ]
 }
