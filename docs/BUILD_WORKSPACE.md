@@ -11,6 +11,12 @@ XemAi writes the files, runs them (`run_python`) and its tests (`run_tests`), an
 repeats until they work, using up to 14 tool steps for build requests. Its reply
 says which files it made and what the last run showed.
 
+XemAi checks that a run really happened. If the model only describes code or
+offers to run it, XemAi asks it once more to save and run the code. If it still
+doesn't, XemAi saves the code from the reply into `workspace/xemai_build/<time>/`,
+runs it and its tests itself, and adds the real result under **Checked by
+XemAi**. A reply with no code at all is marked as unchecked.
+
 The files are in the `workspace` folder inside XemAi's install folder on the
 computer that runs XemAi's tools (normally the always-on laptop).
 

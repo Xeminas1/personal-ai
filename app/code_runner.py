@@ -115,13 +115,19 @@ code = 0
 try:
     if MODE == "tests":
         start = os.path.join(WORKSPACE, TARGET)
-        suite = unittest.defaultTestLoader.discover(start, pattern="test*.py", top_level_dir=WORKSPACE)
+        # The test folder is the import root (like running "python -m unittest" there),
+        # so plain sub-folders work without __init__.py files.
+        suite = unittest.defaultTestLoader.discover(start, pattern="test*.py", top_level_dir=start)
         result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
         print("\nTESTS_RUN=%d FAILURES=%d ERRORS=%d" % (result.testsRun, len(result.failures), len(result.errors)))
         code = 0 if result.wasSuccessful() and result.testsRun else 1
     else:
         sys.argv = [TARGET] + ARGS
-        runpy.run_path(os.path.join(WORKSPACE, TARGET), run_name="__main__")
+        script = os.path.join(WORKSPACE, TARGET)
+        # Like "python folder/script.py": the script's folder comes first on the
+        # import path so it can import the modules saved beside it.
+        sys.path.insert(0, os.path.dirname(script))
+        runpy.run_path(script, run_name="__main__")
 except SystemExit as exc:
     code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
 except BaseException:
@@ -239,3 +245,103 @@ _BUILD = re.compile(
 
 def is_build_request(text: str) -> bool:
     return bool(_BUILD.search(str(text or "")))
+
+
+# --- Build-turn enforcement -------------------------------------------------
+# Small models often describe code (or offer to "run it for you") without
+# calling the tools. On a build turn XemAi must not rely on the model choosing
+# to run code: it checks a run happened, pushes the model once, and otherwise
+# runs the code from the reply itself and reports the real result.
+
+RUN_TOOLS = {"run_python", "run_tests"}
+
+BUILD_RETRY = (
+    "You have not created or run any files yet, so nothing has been checked. Do it now, "
+    "without asking: 1) save the code with workspace_write (and a test_*.py file with "
+    "unittest tests if tests make sense); 2) run it with run_python and/or run_tests; "
+    "3) fix and run again until it works. Then reply with the file names, what the last "
+    "run actually printed or whether the tests passed, and how to run it."
+)
+
+
+class RunRecorder:
+    """Pass-through tool registry that remembers whether code was run."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.ran = False
+
+    def definitions(self):
+        return self._inner.definitions()
+
+    def execute(self, name, arguments):
+        result = self._inner.execute(name, arguments)
+        if name in RUN_TOOLS:
+            self.ran = True
+        return result
+
+    def __getattr__(self, item):
+        return getattr(self._inner, item)
+
+
+_FENCE = re.compile(r"```[ \t]*(?:python|py|python3)?[ \t]*\r?\n(.*?)```", re.S | re.I)
+_STDLIB_GUESS = {"unittest", "sys", "os", "math", "re", "json", "random", "itertools", "typing",
+                 "collections", "functools", "pathlib", "time", "datetime", "io", "string"}
+
+
+def code_blocks(text: str) -> list[str]:
+    return [b.strip("\n") + "\n" for b in _FENCE.findall(str(text or "")) if b.strip()]
+
+
+def run_reply_code(workspace: Path, texts: list[str]) -> str | None:
+    """Save the Python in a reply to the workspace, run it, and describe the real result.
+
+    Returns None when the reply contains no code.
+    """
+    blocks: list[str] = []
+    for text in texts:
+        for block in code_blocks(text):
+            if block not in blocks:
+                blocks.append(block)
+    blocks = [b for b in blocks if re.search(r"^\s*(def |class |import |from |print\(|for |if |while )", b, re.M)]
+    if not blocks:
+        return None
+    tests = [b for b in blocks if "unittest" in b]
+    programs = [b for b in blocks if b not in tests][:3]
+    wanted: list[str] = []
+    for test in tests:
+        for name in re.findall(r"^\s*(?:from|import)\s+([A-Za-z_]\w*)", test, re.M):
+            if name not in _STDLIB_GUESS and name not in wanted:
+                wanted.append(name)
+    folder_rel = "xemai_build/" + time.strftime("%Y%m%d-%H%M%S")
+    folder = Path(workspace).resolve() / folder_rel
+    folder.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for index, block in enumerate(programs):
+        stem = wanted[index] if index < len(wanted) else ("main" if index == 0 else f"main{index + 1}")
+        (folder / f"{stem}.py").write_text(block, encoding="utf-8")
+        written.append(f"{stem}.py")
+    for index, block in enumerate(tests[:3]):
+        name = "test_main.py" if index == 0 else f"test_main{index + 1}.py"
+        (folder / name).write_text(block, encoding="utf-8")
+        written.append(name)
+    lines = [f"**Checked by XemAi:** the reply above wasn't run by the model, so XemAi saved its code "
+             f"to `workspace/{folder_rel}` ({', '.join(written)}) and ran it:"]
+    for name in written:
+        if name.startswith("test_"):
+            continue
+        result = run(Path(workspace), "script", f"{folder_rel}/{name}")
+        lines.append(f"- `{name}`: {result['summary']}")
+        shown = (result.get("stdout") or "").strip() or (result.get("stderr") or "").strip()
+        if shown:
+            lines.append("```\n" + shown[-1500:] + "\n```")
+    if tests:
+        result = run(Path(workspace), "tests", folder_rel)
+        lines.append(f"- Tests: {result['summary']}")
+        if result.get("exit_code") not in (0, None) and (result.get("stderr") or "").strip():
+            lines.append("```\n" + result["stderr"].strip()[-1500:] + "\n```")
+    return "\n".join(lines)
+
+
+NOTHING_RUN = ("**Note from XemAi:** no files were created and no code was run in this reply, "
+               "so nothing above has been checked. Ask again and say \"save it and run it\".")

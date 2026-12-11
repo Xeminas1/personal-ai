@@ -474,6 +474,38 @@ class ChatBackend:
             logger=self.logger,
         )
 
+    def _build_answer(self, llm, messages, task_tools, tools, chat_id, turn_id) -> str:
+        """Answer a build request and make sure code was actually run.
+
+        Small models often describe code or offer to run it without calling
+        the tools; never let such a reply stand as if it had been checked.
+        """
+        rounds = int(self.config.get("build_tool_rounds", 14))
+        recorder = code_runner.RunRecorder(task_tools)
+        answer = llm.agent_chat(messages, tool_registry=recorder, max_tool_rounds=rounds)
+        if recorder.ran:
+            return answer
+        self.logger.info("Build turn without a code run; asking again | chat_id=%s turn_id=%s", chat_id, turn_id)
+        first = answer
+        try:
+            answer = llm.agent_chat(
+                list(messages) + [{"role": "assistant", "content": first},
+                                  {"role": "user", "content": code_runner.BUILD_RETRY}],
+                tool_registry=recorder, max_tool_rounds=rounds,
+            )
+        except Exception as e:
+            self.logger.warning("Build retry failed | turn_id=%s error=%r", turn_id, e)
+            answer = first
+        if recorder.ran:
+            return answer
+        self.logger.info("Build turn still without a code run; XemAi runs the reply's code | turn_id=%s", turn_id)
+        try:
+            report = code_runner.run_reply_code(tools.workspace, [answer, first])
+        except Exception as e:
+            self.logger.warning("Reply code run failed | turn_id=%s error=%r", turn_id, e)
+            report = None
+        return answer.rstrip() + "\n\n" + (report or code_runner.NOTHING_RUN)
+
     def _weights_base_model(self) -> str:
         """The everyday (untuned) model to improve when training on this computer."""
         from .weight_training import is_tuned_model
@@ -1486,12 +1518,13 @@ class ChatBackend:
                 # visual evidence when this turn's image analysis failed.
                 answer = visual_unavailable_response()
                 application_answer = True
+            elif build_turn:
+                answer = self._build_answer(llm, messages, task_tools, tools, chat_id, turn_id)
             else:
                 answer = llm.agent_chat(
                     messages,
                     tool_registry=task_tools,
                     max_tool_rounds=0 if attached_code_task or inline_source_task or dialogue_kind == "bridge_conversation"
-                    else int(self.config.get("build_tool_rounds", 14)) if build_turn
                     else int(self.config.get("max_tool_rounds", 6)),
                 )
             timing("answer", answer_started)
