@@ -56,6 +56,46 @@ class SourceError(Exception):
     pass
 
 
+_STOP = set("""
+a an the and or but if of to in on at by for with from about into over under as is are was were be been being am
+do does did done doing have has had having can could should would will shall may might must not no yes it its this
+that these those there here what which who whom whose when where why how i me my mine we us our you your yours he
+him his she her they them their please tell explain show give find search look up out much many more most some any
+all each every best good really very just also than then so such like know need want get got make made use using
+used way ways thing things there's what's who's how's it's i'm i've you're vs versus
+""".split())
+
+
+def keywords(query: str) -> list[str]:
+    """The meaningful words of a question, in order, without duplicates."""
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9+#.'-]*", query)
+    seen, kept = set(), []
+    for word in words:
+        bare = word.strip(".'-").lower()
+        if len(bare) < 2 or bare in _STOP or bare in seen:
+            continue
+        seen.add(bare)
+        kept.append(word.strip(".'-"))
+    return kept
+
+
+def search_text(query: str) -> str:
+    """What to send to keyword search engines (falls back to the question itself)."""
+    kept = keywords(query)
+    return " ".join(kept) if kept else query
+
+
+def relevance(query: str, item: dict) -> int:
+    """How many of the question's keywords a result mentions (prefix match for word forms)."""
+    text = f"{item.get('title', '')} {item.get('content', '')}".lower()
+    score = 0
+    for word in keywords(query):
+        stem = word.lower()[:5] if len(word) >= 6 else word.lower()
+        if re.search(r"(?<![a-z0-9])" + re.escape(stem), text):
+            score += 1
+    return score
+
+
 def _get(url: str, *, accept: str = "application/json") -> bytes:
     request = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT, "Accept": accept, "Accept-Encoding": "gzip",
@@ -224,8 +264,6 @@ def choose_sources(query: str) -> list[str]:
     if _SCIENCE.search(query) and not _CODING.search(query):
         chosen += ["crossref", "arxiv"]
     chosen.append("wikipedia")
-    if len(chosen) == 1:
-        chosen.append("gov_uk")  # broad everyday questions: UK official guidance as a second view
     return list(dict.fromkeys(chosen))
 
 
@@ -240,9 +278,11 @@ def search(query: str, max_results: int = 5, *, sources: list[str] | None = None
     found: dict[str, list[dict]] = {}
     errors: dict[str, str] = {}
 
+    terms = search_text(query)
+
     def run(name: str) -> None:
         try:
-            found[name] = SOURCES[name](query, per_source)
+            found[name] = SOURCES[name](terms, per_source)
         except Exception as exc:  # noqa: BLE001 - one source failing must not break search
             errors[name] = str(exc)[:200]
 
@@ -261,6 +301,13 @@ def search(query: str, max_results: int = 5, *, sources: list[str] | None = None
             if rank < len(items) and items[rank]["url"] not in seen:
                 seen.add(items[rank]["url"])
                 merged.append({**items[rank], "source": name})
+    # Relevant results first; drop results that mention none of the question's
+    # keywords (e.g. the Wikipedia article "Question" for "What is ...?").
+    needed = 1 if keywords(query) else 0
+    order = {id(item): index for index, item in enumerate(merged)}
+    scored = [(relevance(query, item), item) for item in merged]
+    kept = [item for score, item in scored if score >= needed]
+    merged = sorted(kept, key=lambda item: (-relevance(query, item), order[id(item)]))
     if logger:
         logger.info("Open search | sources=%s results=%s failed=%s", ",".join(names),
                     ",".join(f"{n}:{len(found.get(n) or [])}" for n in names), ",".join(errors) or "none")

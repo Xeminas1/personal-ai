@@ -89,6 +89,7 @@ RELEASE_HISTORY: list[tuple[str, str]] = [
     ("0.9.66", "Fixes PC replies failing since Ollama 0.40 (context too small for my instructions), so the PC answers again whenever it is on. PC default model is now qwen3:8b; 'scoreboard use <model>' and 'scoreboard laptop use <model>' choose models. Scoreboard: 56 tasks, scored with and without my instructions."),
     ("0.9.67", "Web search no longer needs Ollama's paid cloud service: I search Wikipedia, GOV.UK, PubMed, arXiv, Crossref, Stack Overflow and GitHub directly, with no key. I can't search news, shops or the general web yet."),
     ("0.9.68", "'/webtest' now runs a real search in chat, and 'try again' or 'give it a go' after talking about search actually searches, instead of repeating an earlier failure. I no longer treat a tool as broken just because it failed earlier in a chat."),
+    ("0.9.69", "Better search results: I search the key words of a question, use GOV.UK only for UK topics, and drop results that don't mention what you asked. My answer about learning now explains the teach and weights commands."),
 ]
 
 
@@ -760,8 +761,12 @@ def build_governance_fallback(
             "I use persistent chat history and structured memory to adapt "
             f"across conversations. Automatic memory extraction is {status}, "
             "but not every message creates a memory. User feedback can "
-            "influence later answer guidance. My Qwen model's neural-network "
-            "weights are not currently trained or fine-tuned after messages; "
-            "software updates can separately improve the application."
+            "influence later answer guidance. My model's weights don't change "
+            "after each message, but they can be trained when you choose: "
+            "correct me with 'teach: <the right answer>' (or rate great replies "
+            "9-10), then type 'weights train' on the PC. A trained version is "
+            "only offered if it tests better, and 'weights rollback' undoes it. "
+            "Training teaches styles, preferences and facts from your examples; "
+            "it can't teach a whole new skill set like Claude Code's from scratch."
         )
     return ""

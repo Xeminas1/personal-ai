@@ -1,6 +1,6 @@
 {
-  "version": "0.9.68",
-  "notes": "'/webtest' runs a real search in chat; 'try again' or 'give it a go' after talking about search actually searches instead of repeating an earlier failure; XemAi no longer treats a tool as broken because it failed earlier. No new permissions; preserves chats, memory, credentials and pairing.",
+  "version": "0.9.69",
+  "notes": "Better search results: keyword queries, GOV.UK only for UK topics, irrelevant results dropped and relevant ones first. XemAi's answer about learning now explains the teach and weights commands. No new permissions; preserves chats, memory, credentials and pairing.",
   "files": [
     {
       "path": ".github/workflows/developer-mode-tests.yml",
@@ -14,8 +14,8 @@
     },
     {
       "path": "README.md",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/README.md",
-      "sha256": "e1cbf84553685689416f45e8054ba036142138ddcaa2b98c75edd77cd06e0c06"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/README.md",
+      "sha256": "e1fb656937e35f49c53546a295a66a819c5b9e8527a12757f0d38bfc92726a5c"
     },
     {
       "path": "XemAi.pyw",
@@ -229,8 +229,8 @@
     },
     {
       "path": "app/self_knowledge.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/app/self_knowledge.py",
-      "sha256": "edc0b2d3c3eef34070dd3d179909dbcd9d488c99832faf8a9b8eda9dfa1d9997"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/app/self_knowledge.py",
+      "sha256": "3bc26f0936c40455eb03d436fa91b757a4b71e28a491f0abc6deb8e7b0184d99"
     },
     {
       "path": "app/skyrim.py",
@@ -264,8 +264,8 @@
     },
     {
       "path": "app/version.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/app/version.py",
-      "sha256": "94601abcde1f1eaf24f583ffad63827edbc85fb48dc7fe739a6e66139988f596"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/app/version.py",
+      "sha256": "80f837a7a47c97c392b0088dde403c89fb8a9c3f9f8fe7711a6e1e06b716f145"
     },
     {
       "path": "app/vision.py",
@@ -794,8 +794,8 @@
     },
     {
       "path": "verify_release_manifest.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/verify_release_manifest.py",
-      "sha256": "dfaa2ada57db0a18e8a51ad37775c486ba1c9fcdff7f95f5b6f2448fbba93e83"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/verify_release_manifest.py",
+      "sha256": "c5a14b0c2e189dde646a2a0889a95554755e8c10ba245df0a53d9f2465bee504"
     },
     {
       "path": "app/project_handoff.py",
@@ -809,8 +809,8 @@
     },
     {
       "path": "docs/PROJECT_STATE.md",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/docs/PROJECT_STATE.md",
-      "sha256": "791fbf807359b74142c3c1ad005e7bdaa9be60fd3cdedfeebebe97daa3b364e9"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/docs/PROJECT_STATE.md",
+      "sha256": "e33a6786f783b23c9e8be0aec6c2ac6c0e4b1975e57ff549a257bd0b069999d3"
     },
     {
       "path": "app/github_bridge_weight.py",
@@ -929,13 +929,13 @@
     },
     {
       "path": "app/open_search.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.67/app/open_search.py",
-      "sha256": "fdc226fa00002b6d36f5b5de7ef90a3dd913085a750ca8266e8d78466ffe9afb"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/app/open_search.py",
+      "sha256": "af48d4a277864fce7406150732aa48f4c3636d8ae9d46b188a6e48bd995d76d0"
     },
     {
       "path": "test_open_search.py",
-      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.68/test_open_search.py",
-      "sha256": "b9f077e1e330d621c6ded938b5ff0368204615d57b3e4087ed9a4bffb5ee7a06"
+      "url": "https://raw.githubusercontent.com/Xeminas1/personal-ai/release-v0.9.69/test_open_search.py",
+      "sha256": "970259c2d17f2534f7ce7d7390a7388bd6016555cb6eb47b09a4af4af74a2803"
     },
     {
       "path": "app/search_retry.py",
