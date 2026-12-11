@@ -15,6 +15,9 @@ on:
       - "app/weight_training.py"
       - "test_worker_self_update.py"
       - "app/scoreboard.py"
+      - "app/open_search.py"
+      - "app/tools.py"
+      - "test_open_search.py"
       - "app/model_choice.py"
       - "app/llm.py"
       - "app/scoreboard_tasks.py"
@@ -35,7 +38,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run previously untracked updater and reply HTTP tests
-        run: python -m unittest -v test_auto_updates test_reply_http test_worker_self_update test_scoreboard
+        run: python -m unittest -v test_auto_updates test_reply_http test_worker_self_update test_scoreboard test_open_search
 
   reply-sound-browser:
     runs-on: ubuntu-latest
