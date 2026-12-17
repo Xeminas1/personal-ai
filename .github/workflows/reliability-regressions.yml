@@ -18,6 +18,10 @@ on:
       - "app/open_search.py"
       - "app/code_runner.py"
       - "test_code_runner.py"
+      - "test_coding_harness.py"
+      - "app/coding_model.py"
+      - "app/workspace_files.py"
+      - "app/hybrid.py"
       - "app/search_retry.py"
       - "test_teacher_review.py"
       - "app/tools.py"
@@ -42,7 +46,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run previously untracked updater and reply HTTP tests
-        run: python -m unittest -v test_auto_updates test_reply_http test_worker_self_update test_scoreboard test_open_search test_teacher_review test_code_runner
+        run: python -m unittest -v test_auto_updates test_reply_http test_worker_self_update test_scoreboard test_open_search test_teacher_review test_code_runner test_coding_harness
 
   reply-sound-browser:
     runs-on: ubuntu-latest

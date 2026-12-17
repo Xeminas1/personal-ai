@@ -92,6 +92,7 @@ RELEASE_HISTORY: list[tuple[str, str]] = [
     ("0.9.69", "Better search results: I search the key words of a question, use GOV.UK only for UK topics, and drop results that don't mention what you asked. My answer about learning now explains the teach and weights commands."),
     ("0.9.70", "Adds the build workspace: I can write Python files, run them and their tests (run_python, run_tests), read the errors and fix the code until it works. Code runs behind a guard: workspace files only, no internet, no other programs, time limit."),
     ("0.9.71", "Build requests must really run: if I only describe code, I am asked again to save and run it; failing that, XemAi runs the code from my reply itself and adds the real result. Tests and scripts in sub-folders now import their neighbours."),
+    ("0.9.72", "Better at coding jobs: build requests use gpt-oss:20b where it is installed, I can search files and change part of a file without rewriting it, I get more steps and always finish with an honest result, and I say so when a run failed or a function went missing."),
 ]
 
 
