@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import code_runner, open_search
+from . import code_runner, open_search, workspace_files
 from .secrets import load_ollama_api_key
 from .config import load_config
 from .developer_projects import DeveloperProjects
@@ -610,6 +610,7 @@ class ToolRegistry:
             "workspace_read: enabled",
             "ai_watch_report: read-only official-source technology update findings",
             "workspace_write: enabled",
+            "workspace_search / workspace_edit: enabled (find text; change part of a file and keep the rest)",
             "feedback learning: enabled",
         ] + (["developer_projects/list/read/search/trace: configured, read-only local projects"]
              if self.developer.enabled else [])
@@ -688,11 +689,13 @@ class ToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "workspace_read",
-                    "description": "Read a UTF-8 text file inside the local workspace.",
+                    "description": "Read a UTF-8 text file inside the local workspace, or only some of its lines.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "path": {"type": "string", "description": "Relative path inside workspace"},
+                            "start_line": {"type": "integer", "description": "First line to read, from 1"},
+                            "end_line": {"type": "integer", "description": "Last line to read"},
                             "max_chars": {"type": "integer", "description": "Maximum characters to return"}
                         },
                         "required": ["path"],
@@ -703,14 +706,47 @@ class ToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "workspace_write",
-                    "description": "Create or replace a UTF-8 text file inside the local workspace. Use when the user asks to create or change a file, or to write, build or fix code (save it here, then run it).",
+                    "description": "Create or replace a UTF-8 text file inside the local workspace. Use when the user asks to create or change a file, or to write, build or fix code (save it here, then run it). To change part of a file that already exists, use workspace_edit instead.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "path": {"type": "string", "description": "Relative path inside workspace"},
-                            "content": {"type": "string", "description": "Complete file contents"}
+                            "content": {"type": "string", "description": "Complete file contents"},
+                            "overwrite": {"type": "boolean", "description": "Only true when the user asked for most of a long file to be removed"}
                         },
                         "required": ["path", "content"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "workspace_search",
+                    "description": "Find text in workspace files. Returns each matching file, line number and line. Use it to find where something is defined or used before changing it.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string", "description": "Plain text to find, ignoring upper and lower case"},
+                            "path": {"type": "string", "description": "File or folder to search; default the whole workspace"}
+                        },
+                        "required": ["text"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "workspace_edit",
+                    "description": "Change part of an existing workspace file and leave the rest exactly as it is. Safer than rewriting the file.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string", "description": "Relative path inside workspace"},
+                            "old_text": {"type": "string", "description": "The exact current text to replace, copied from the file, with enough lines to match one place"},
+                            "new_text": {"type": "string", "description": "The text to put there instead"},
+                            "replace_all": {"type": "boolean", "description": "Change every match, not just one"}
+                        },
+                        "required": ["path", "old_text", "new_text"],
                     },
                 },
             },
@@ -850,11 +886,22 @@ class ToolRegistry:
                 result = self.workspace_read(
                     str(args.get("path", "")),
                     int(args.get("max_chars", 20000) or 20000),
+                    args.get("start_line"), args.get("end_line"),
                 )
             elif name == "workspace_write":
                 result = self.workspace_write(
                     str(args.get("path", "")),
                     str(args.get("content", "")),
+                    overwrite=args.get("overwrite") is True,
+                )
+            elif name == "workspace_search":
+                result = self.workspace_search(
+                    str(args.get("text") or args.get("query") or ""), str(args.get("path") or "."),
+                )
+            elif name == "workspace_edit":
+                result = self.workspace_edit(
+                    str(args.get("path", "")), str(args.get("old_text", "")),
+                    str(args.get("new_text", "")), args.get("replace_all") is True,
                 )
             elif name in {"run_python", "run_tests"} and self.code_runner_enabled:
                 try:
@@ -895,9 +942,12 @@ class ToolRegistry:
                     str(args.get("project", "")), str(args.get("symbol", ""))
                 )
             else:
-                raise ToolError(f"Unknown tool: {name}")
+                known = ", ".join(t["function"]["name"] for t in self.definitions())
+                raise ToolError(f"Unknown tool: {name}. The tools you can use are: {known}.")
         except Exception as e:
-            self.logger.warning("Tool failure | name=%s error=%r", name, e)
+            # An edit error can quote the file; keep file contents out of the log.
+            self.logger.warning("Tool failure | name=%s error=%s(%r)", name, type(e).__name__,
+                                str(e).split(" The closest place", 1)[0][:300])
             return json.dumps({"ok": False, "error": str(e)})
 
         self.logger.info("Tool success | name=%s", name)
@@ -1254,27 +1304,58 @@ class ToolRegistry:
             )
         return items[:500]
 
-    def workspace_read(self, path: str, max_chars: int = 20000):
+    def _workspace_file(self, path: str) -> Path:
         target = self._safe_workspace_path(path)
         if not target.is_file():
             raise ToolError("File does not exist.")
         if target.stat().st_size > 5_000_000:
             raise ToolError("File is too large for this text reader.")
+        return target
+
+    def _workspace_name(self, target: Path) -> str:
+        return str(target.relative_to(self.workspace)).replace("\\", "/")
+
+    def workspace_read(self, path: str, max_chars: int = 20000, start_line=None, end_line=None):
+        target = self._workspace_file(path)
         max_chars = max(500, min(100000, int(max_chars)))
         text = target.read_text(encoding="utf-8", errors="replace")
-        return {
-            "path": str(target.relative_to(self.workspace)).replace("\\", "/"),
-            "content": text[:max_chars],
-            "truncated": len(text) > max_chars,
-        }
+        return {"path": self._workspace_name(target),
+                **workspace_files.read_part(text, start_line, end_line, max_chars)}
 
-    def workspace_write(self, path: str, content: str):
+    def _written(self, target: Path, text: str, **details):
+        result = {"path": self._workspace_name(target), **details}
+        problem = workspace_files.syntax_problem(target.name, text)
+        if problem:
+            result["python_syntax_error"] = problem + ". The file was saved but can't run until this is fixed."
+        return result
+
+    def workspace_write(self, path: str, content: str, *, overwrite: bool = False):
         target = self._safe_workspace_path(path)
         if target == self.workspace:
             raise ToolError("A file path is required.")
+        if target.is_file() and not overwrite and target.stat().st_size <= 5_000_000:
+            problem = workspace_files.shrink_problem(
+                target.read_text(encoding="utf-8", errors="replace"), content)
+            if problem:
+                raise ToolError(problem)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-        return {
-            "path": str(target.relative_to(self.workspace)).replace("\\", "/"),
-            "chars_written": len(content),
-        }
+        return self._written(target, content, chars_written=len(content))
+
+    def workspace_search(self, text: str, path: str = "."):
+        target = self._safe_workspace_path(path)
+        if not target.exists():
+            raise ToolError("Path does not exist.")
+        return workspace_files.search(self.workspace, target, text)
+
+    def workspace_edit(self, path: str, old_text: str, new_text: str, replace_all: bool = False):
+        target = self._workspace_file(path)
+        # Strict decoding: rewriting a file with undecodable bytes would damage it.
+        try:
+            with target.open("r", encoding="utf-8", newline="") as handle:
+                before = handle.read()
+        except UnicodeDecodeError as e:
+            raise ToolError("This file isn't UTF-8 text, so it can't be edited safely.") from e
+        after, changed = workspace_files.apply_edit(before, old_text, new_text, replace_all)
+        workspace_files.write_text(target, after)
+        return self._written(target, after, places_changed=changed)

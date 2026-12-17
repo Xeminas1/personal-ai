@@ -24,7 +24,7 @@ from .secrets import (
 )
 from .version import VERSION
 from .updater import is_newer_version
-from . import model_choice, scoreboard, weight_training
+from . import coding_model, model_choice, scoreboard, weight_training
 from .vision import VisionService, is_vision_model
 
 MAX_BODY = 8_000_000
@@ -87,14 +87,24 @@ def _qwen_only(items) -> list[dict]:
     ]
 
 
+def _coding_model(items: list[dict]) -> str:
+    """The installed coding model hosts may use for build requests, or ''."""
+    try:
+        names = [_model_name(item) for item in items if isinstance(item, dict)]
+        return coding_model.choose(names, coding_model.setting(load_config()))
+    except Exception:
+        return ""
+
+
 def _untuned_everyday_model(client: OllamaClient) -> str:
     """The base model training should improve (never a previous tuned copy)."""
     model, _, _ = _recommended_model(client, allow_tuned=False)
     return model
 
 
-def _recommended_model(client: OllamaClient, *, allow_tuned: bool = True) -> tuple[str, list[str], list[str]]:
-    installed = _qwen_only(client.installed_models())
+def _recommended_model(client: OllamaClient, *, allow_tuned: bool = True,
+                       inventory: list[dict] | None = None) -> tuple[str, list[str], list[str]]:
+    installed = _qwen_only(client.installed_models() if inventory is None else inventory)
     try:
         running = _qwen_only(client.running_models())
     except Exception:
@@ -672,7 +682,8 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
                 try:
                     # Inventory retrieval already checks Ollama connectivity;
                     # avoid an extra /api/tags request before discovering it.
-                    model, installed, running = _recommended_model(client)
+                    inventory = client.installed_models()
+                    model, installed, running = _recommended_model(client, inventory=inventory)
                 except Exception:
                     self._error(
                         "Worker can run, but local Ollama is unavailable.",
@@ -696,6 +707,7 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
                     "running_qwen": running,
                     "teacher_model": teacher_model,
                     "teacher_hardware": teacher_hardware,
+                    "coding_model": _coding_model(inventory),
                 })
                 return
 
@@ -959,8 +971,10 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
                 # The host already selected its model. Validate it without a
                 # second running-model discovery before each inference call.
                 requested = str(payload["model"]).strip()
-                installed = [_model_name(item) for item in _qwen_only(client.installed_models())]
+                inventory = client.installed_models()
+                installed = [_model_name(item) for item in _qwen_only(inventory)]
             else:
+                inventory = []
                 requested, installed, _ = _recommended_model(client)
                 requested = requested.strip()
             discovery_ms = max(0, int((time.perf_counter() - discovery_started) * 1000))
@@ -973,7 +987,7 @@ class XemAiWorkerHandler(BaseHTTPRequestHandler):
             if (
                 "qwen" not in requested.lower()
                 or requested not in installed_names
-            ):
+            ) and requested != (_coding_model(inventory) or None):
                 self._error(
                     f"Worker model '{requested}' is not an installed Qwen model.",
                     HTTPStatus.BAD_REQUEST,

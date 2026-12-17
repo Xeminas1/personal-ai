@@ -19,7 +19,7 @@ from .agent_team import (
 from .ai_watch import chat_command as ai_watch_chat_command
 from .github_bridge import chat_command as github_bridge_chat_command, is_command as is_bridge_command
 from .github_bridge_auto import status as private_bridge_status
-from . import code_runner, scoreboard, search_retry
+from . import code_runner, coding_model, scoreboard, search_retry
 from .weight_training import (
     is_command as is_weights_command, command as weights_command,
     LocalExecutor as WeightsLocalExecutor, WorkerExecutor as WeightsWorkerExecutor,
@@ -480,24 +480,42 @@ class ChatBackend:
         Small models often describe code or offer to run it without calling
         the tools; never let such a reply stand as if it had been checked.
         """
-        rounds = int(self.config.get("build_tool_rounds", 14))
+        rounds = int(self.config.get("build_tool_rounds", 30))
         recorder = code_runner.RunRecorder(task_tools)
-        answer = llm.agent_chat(messages, tool_registry=recorder, max_tool_rounds=rounds)
+
+        def ask(conversation):
+            return llm.agent_chat(conversation, tool_registry=recorder, max_tool_rounds=rounds,
+                                  wrap_up=code_runner.BUILD_WRAP_UP)
+
+        with coding_model.use(llm, self.config, self.logger) as coding:
+            try:
+                answer = ask(messages)
+            except Exception as e:
+                # A paired PC already drops to its own everyday model by itself.
+                if not coding or getattr(llm, "is_hybrid", False):
+                    raise
+                self.logger.warning("Coding model failed; using the everyday model | turn_id=%s error=%r", turn_id, e)
+                llm.model, llm.context_tokens = llm.fallback_model, None
+                answer = ask(messages)
+            first = answer
+            if not recorder.ran:
+                self.logger.info("Build turn without a code run; asking again | chat_id=%s turn_id=%s", chat_id, turn_id)
+                try:
+                    answer = ask(list(messages) + [{"role": "assistant", "content": first},
+                                                   {"role": "user", "content": code_runner.BUILD_RETRY}])
+                except Exception as e:
+                    self.logger.warning("Build retry failed | turn_id=%s error=%r", turn_id, e)
+                    answer = first
+            if coding:
+                # Label the reply with the model that really wrote it.
+                llm.build_model = str(getattr(llm, "model", "") or coding)
         if recorder.ran:
-            return answer
-        self.logger.info("Build turn without a code run; asking again | chat_id=%s turn_id=%s", chat_id, turn_id)
-        first = answer
-        try:
-            answer = llm.agent_chat(
-                list(messages) + [{"role": "assistant", "content": first},
-                                  {"role": "user", "content": code_runner.BUILD_RETRY}],
-                tool_registry=recorder, max_tool_rounds=rounds,
-            )
-        except Exception as e:
-            self.logger.warning("Build retry failed | turn_id=%s error=%r", turn_id, e)
-            answer = first
-        if recorder.ran:
-            return answer
+            try:
+                outcome = recorder.real_outcome()
+            except Exception as e:
+                self.logger.warning("Closing code check failed | turn_id=%s error=%r", turn_id, e)
+                outcome = ""
+            return answer.rstrip() + "\n\n" + outcome if outcome else answer
         self.logger.info("Build turn still without a code run; XemAi runs the reply's code | turn_id=%s", turn_id)
         try:
             report = code_runner.run_reply_code(tools.workspace, [answer, first])
@@ -1479,15 +1497,7 @@ class ChatBackend:
                 and dialogue_kind != "bridge_conversation"
             )
             if build_turn:
-                messages.append({"role": "system", "content": (
-                    "BUILD WORKSPACE: You can create and run Python here. Work like this: "
-                    "1) write the code with workspace_write (and a test*.py file with unittest tests when it "
-                    "makes sense); 2) run it with run_python or run_tests; 3) read the output and errors; "
-                    "4) fix and run again until it works. Only claim code works if a run you just did shows it. "
-                    "In your final reply say which files you made, what the last run printed or whether the tests "
-                    "passed, and how to run it. The code can only use files in the workspace, has no internet "
-                    "and cannot start other programs; if the task needs those, say so."
-                )})
+                messages.append({"role": "system", "content": code_runner.BUILD_INSTRUCTIONS})
             answer_started = time.monotonic()
             application_answer = False
             task_tools = (
@@ -1931,7 +1941,8 @@ class ChatBackend:
 
             # A failed correction can change the client's fallback route while
             # leaving the successful original draft intact. Keep its source.
-            answer_model = str(llm.model)
+            built_with = getattr(llm, "build_model", "")
+            answer_model = built_with if isinstance(built_with, str) and built_with else str(llm.model)
             answer_compute = (getattr(llm, "route_info", {}) or {}).get("compute", "local_host")
             if tools.evidence_attempted and not application_answer:
                 issues = reference_issues(answer, tools.sources, tools.known_urls)

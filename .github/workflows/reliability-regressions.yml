@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run previously untracked updater and reply HTTP tests
-        run: python -m unittest -v test_auto_updates test_reply_http test_worker_self_update test_scoreboard test_open_search test_teacher_review test_code_runner
+        run: python -m unittest -v test_auto_updates test_reply_http test_worker_self_update test_scoreboard test_open_search test_teacher_review test_code_runner test_coding_harness
 
   reply-sound-browser:
     runs-on: ubuntu-latest

@@ -103,6 +103,33 @@ def _local_review_prompt(question: str, draft: str, context: str) -> list[dict[s
 # and recent history; the KV cache for it fits on a 16 GB GPU and in laptop RAM.
 CONTEXT_TOKENS = 16384
 
+# gpt-oss and Qwen sometimes emit a tool request that isn't valid JSON (usually a
+# whole file squeezed into one argument). Ollama answers HTTP 500 and, until
+# v0.9.72, that ended the whole job.
+GARBLED_TOOL_CALL = "error parsing tool call"
+GARBLED_RETRIES = 2
+GARBLED_NOTE = (
+    "Your last tool request could not be read because its JSON was broken, so nothing happened. "
+    "Send it again. Keep it small: for a long file, change one part at a time with workspace_edit."
+)
+OLD_RESULT = "[Older output removed to save space. Run the tool again if you still need it.]"
+
+
+def trim_old_results(conversation: list[dict[str, Any]], max_chars: int, keep_last: int = 4) -> None:
+    """Shorten the oldest long tool results in place so a long build still fits the context."""
+    def size(message):
+        return len(str(message.get("content") or "")) + len(json.dumps(message.get("tool_calls") or "", default=str))
+
+    total = sum(size(message) for message in conversation)
+    results = [message for message in conversation if message.get("role") == "tool"]
+    for message in results[:-keep_last] if keep_last else results:
+        if total <= max_chars:
+            return
+        length = len(str(message.get("content") or ""))
+        if length > 400:
+            message["content"] = OLD_RESULT
+            total -= length - len(OLD_RESULT)
+
 
 class OllamaClient:
     def __init__(
@@ -119,6 +146,8 @@ class OllamaClient:
         self.logger = logger
         self.extra_headers = dict(extra_headers or {})
         self.provider_name = str(provider_name or "ollama")
+        self.context_tokens: int | None = None  # None: CONTEXT_TOKENS
+        self.fallback_model = ""  # everyday model while a build uses the coding model
 
     def _request(
         self,
@@ -412,7 +441,7 @@ class OllamaClient:
             "model": self.model,
             "messages": messages,
             "stream": False,
-            "options": {"num_ctx": CONTEXT_TOKENS},
+            "options": {"num_ctx": getattr(self, "context_tokens", None) or CONTEXT_TOKENS},
         }
         # Qwen3.5 can return reasoning-only output (message.thinking with an
         # empty message.content) in its default thinking mode. XemAi needs a
@@ -441,7 +470,16 @@ class OllamaClient:
         response = None
         success = False
         try:
-            response = self._request("/api/chat", payload=payload)
+            for attempt in range(GARBLED_RETRIES + 1):
+                try:
+                    response = self._request("/api/chat", payload=payload)
+                    break
+                except OllamaError as e:
+                    if not tools or GARBLED_TOOL_CALL not in str(e) or attempt == GARBLED_RETRIES:
+                        raise
+                    self.logger.info("Garbled tool request; asking again | model=%s attempt=%d",
+                                     self.model, attempt + 1)
+                    payload["messages"] = [*messages, {"role": "user", "content": GARBLED_NOTE}]
             message = response.get("message") or {}
             content = message.get("content", "") or ""
             tool_calls = message.get("tool_calls") or []
@@ -504,12 +542,26 @@ class OllamaClient:
         *,
         tool_registry,
         max_tool_rounds: int = 6,
+        wrap_up: str | None = None,
     ) -> str:
-        conversation = list(messages)
+        """Run the tool loop. With `wrap_up`, running out of steps ends in one last
+        tool-free answer (that text is the instruction for it) instead of an error."""
+        # Copies, because old results may be shortened below.
+        conversation = [dict(message) for message in messages] if wrap_up else list(messages)
         tools = tool_registry.definitions()
 
         for round_index in range(max_tool_rounds + 1):
-            response = self.chat_raw(conversation, tools=tools)
+            if wrap_up:
+                # About 3 characters a token, leaving 30% of the context for the reply.
+                trim_old_results(conversation, int((self._context_size()) * 0.7 * 3))
+                if round_index >= max_tool_rounds:
+                    return self._final_answer(conversation, wrap_up)
+            try:
+                response = self.chat_raw(conversation, tools=tools)
+            except OllamaError as e:
+                if not wrap_up or "empty response" not in str(e):
+                    raise
+                return self._final_answer(conversation, wrap_up)
             assistant_message = response.get("message") or {}
             tool_calls = assistant_message.get("tool_calls") or []
 
@@ -544,3 +596,17 @@ class OllamaClient:
                 )
 
         raise OllamaError("Agent loop ended unexpectedly.")
+
+    def _context_size(self) -> int:
+        client = getattr(self, "active_client", None) or self
+        return getattr(client, "context_tokens", None) or CONTEXT_TOKENS
+
+    def _final_answer(self, conversation: list[dict[str, Any]], wrap_up: str) -> str:
+        """One answer without tools. Never raises: the work already done must still be reported."""
+        try:
+            response = self.chat_raw([*conversation, {"role": "user", "content": wrap_up}])
+            answer = str((response.get("message") or {}).get("content") or "").strip()
+        except Exception as e:
+            self.logger.warning("Closing answer failed | error=%r", e)
+            answer = ""
+        return answer or "I ran out of steps before I could write a summary of this job."

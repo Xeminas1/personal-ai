@@ -12,6 +12,7 @@ CONFIG_PATH = BASE_DIR / "config.json"
 DEFAULT_CONFIG: dict[str, Any] = {
     "ollama_url": "http://localhost:11434",
     "model": "qwen3:8b",
+    "coding_model": "auto",  # Build requests only: gpt-oss:20b where installed; a model name, or "off".
     "auto_detect_ollama_model": True,
     "assistant_name": "XemAi",
     "history_messages": 30,

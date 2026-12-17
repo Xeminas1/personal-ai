@@ -191,7 +191,7 @@ class BuildTurnTests(unittest.TestCase):
                 backend.send(chat, "What's your favourite colour?")
             db.close()
         (rounds, prompt), (plain_rounds, plain_prompt) = seen["calls"][0], seen["calls"][-1]
-        self.assertEqual(rounds, 14)
+        self.assertEqual(rounds, 30)
         self.assertIn("BUILD WORKSPACE", prompt)
         self.assertEqual(plain_rounds, 6)
         self.assertNotIn("BUILD WORKSPACE", plain_prompt)
@@ -250,7 +250,7 @@ class BuildEnforcementTests(unittest.TestCase):
         calls = []
 
         class Model:
-            def agent_chat(inner, messages, *, tool_registry, max_tool_rounds):
+            def agent_chat(inner, messages, *, tool_registry, max_tool_rounds, wrap_up):
                 calls.append(messages)
                 if act and len(calls) in act:
                     act[len(calls)](tool_registry)

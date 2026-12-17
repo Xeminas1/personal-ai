@@ -254,6 +254,28 @@ def is_build_request(text: str) -> bool:
 # runs the code from the reply itself and reports the real result.
 
 RUN_TOOLS = {"run_python", "run_tests"}
+CHANGE_TOOLS = {"workspace_write", "workspace_edit"}
+
+BUILD_INSTRUCTIONS = (
+    "BUILD WORKSPACE: You can create and run Python here. Work like this: "
+    "1) if the request is about existing files, look at them first with workspace_list, workspace_search and "
+    "workspace_read; a problem can come from a different file than the one that shows it; "
+    "2) write new files with workspace_write, and change existing files with workspace_edit so everything you "
+    "weren't asked to change stays exactly as it is; keep existing functions and names unless told otherwise; "
+    "3) add a test*.py file with unittest tests when it makes sense, covering every rule in the request, "
+    "including the edge cases; 4) run it with run_python or run_tests and read the output and errors; "
+    "5) fix and run again until it works; 6) before you finish, go through the request once more and check each "
+    "point against the files. Only claim code works if a run you just did shows it. "
+    "In your final reply say which files you made or changed, what the last run printed or whether the tests "
+    "passed, and how to run it. The code can only use files in the workspace, has no internet "
+    "and cannot start other programs; if the task needs those, say so."
+)
+
+BUILD_WRAP_UP = (
+    "You have used all your steps, so you can't use any more tools. Tell the user plainly where this job has got "
+    "to: which files you made or changed, what the last run showed, and what still doesn't work or wasn't checked. "
+    "Don't claim anything passed unless a run above shows it."
+)
 
 BUILD_RETRY = (
     "You have not created or run any files yet, so nothing has been checked. Do it now, "
@@ -270,6 +292,8 @@ class RunRecorder:
     def __init__(self, inner):
         self._inner = inner
         self.ran = False
+        self.changed = False  # files changed since the last run
+        self.last_run = None  # (tool, arguments, result) of the last run
 
     def definitions(self):
         return self._inner.definitions()
@@ -278,7 +302,38 @@ class RunRecorder:
         result = self._inner.execute(name, arguments)
         if name in RUN_TOOLS:
             self.ran = True
+            self.last_run, self.changed = (name, dict(arguments or {}), self._parse(result)), False
+        elif name in CHANGE_TOOLS and self._parse(result) is not None:
+            self.changed = True
         return result
+
+    @staticmethod
+    def _parse(result):
+        """The tool's result, or None if the call itself failed."""
+        try:
+            data = json.loads(result)
+        except (TypeError, ValueError):
+            return None
+        return data.get("result") if isinstance(data, dict) and data.get("ok") is True else None
+
+    def real_outcome(self) -> str:
+        """What the code really does now, or '' when the last run succeeded and nothing changed after it."""
+        if self.last_run is None:
+            return ""
+        name, arguments, outcome = self.last_run
+        if self.changed:
+            outcome = self._parse(self._inner.execute(name, arguments))
+        elif isinstance(outcome, dict) and outcome.get("exit_code") == 0:
+            return ""
+        target = str(arguments.get("path") or "the tests")
+        what = f"`{target}`" if name == "run_python" else "the tests" if target in {".", "the tests"} else f"the tests in `{target}`"
+        if not isinstance(outcome, dict):
+            return f"**Checked by XemAi:** {what} could not be run, so the finished code hasn't been checked."
+        if outcome.get("exit_code") == 0:
+            return f"**Checked by XemAi:** files changed after the last run, so XemAi ran {what} again: {outcome.get('summary')}"
+        detail = (str(outcome.get("stderr") or "").strip() or str(outcome.get("stdout") or "").strip())[-800:]
+        return (f"**Checked by XemAi: this isn't finished.** The last run of {what}: {outcome.get('summary')}"
+                + (f"\n```\n{detail}\n```" if detail else ""))
 
     def __getattr__(self, item):
         return getattr(self._inner, item)

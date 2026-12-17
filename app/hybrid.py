@@ -206,6 +206,8 @@ class HybridOllamaClient(OllamaClient):
                 "worker_available": True,
                 "worker_version": str(health.get("version") or "unknown"),
                 "worker_url": self.worker_client.base_url,
+                # Absent on PCs older than v0.9.72, which only accept Qwen models.
+                "coding_model": str(health.get("coding_model") or ""),
                 "installed_qwen": list(health.get("installed_qwen") or []),
                 "running_qwen": list(health.get("running_qwen") or []),
             }
@@ -386,6 +388,14 @@ class HybridOllamaClient(OllamaClient):
                 return response
             except Exception as e:
                 self._log_attempt("worker_chat", started, e)
+                everyday = getattr(self.worker_client, "fallback_model", "")
+                if isinstance(everyday, str) and everyday and self.worker_client.model != everyday:
+                    # The coding model failed (for example, not enough GPU memory).
+                    # The PC's everyday model is still far better than the laptop's.
+                    self.logger.warning("Coding model failed on the PC; using its everyday model")
+                    self.worker_client.model = everyday
+                    self.worker_client.context_tokens = None
+                    return self.chat_raw(messages, json_mode=json_mode, tools=tools)
                 self.logger.warning("Hybrid worker generation failed; falling back locally")
                 self.worker_failed_for_request = True
                 self._local_info()
