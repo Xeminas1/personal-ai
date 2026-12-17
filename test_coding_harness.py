@@ -172,6 +172,15 @@ class WorkspaceFileTests(Case):
 
 
 class BuildLoopTests(Case):
+    def test_changing_a_python_file_counts_as_a_build(self):
+        for text in ("shop.py is very long and holds every item. Set the price of the rope to 5 and leave the rest alone.",
+                     "Please rename total to amount in receipt.py", "write a python script"):
+            with self.subTest(text):
+                self.assertTrue(code_runner.is_build_request(text))
+        for text in ("What does shop.py do?", "How would I change shop.py?", "Change the subject please", "Add milk to my list"):
+            with self.subTest(text):
+                self.assertFalse(code_runner.is_build_request(text))
+
     def test_running_out_of_steps_still_gives_an_honest_answer(self):
         (self.ws / "a.py").write_text("print(1 / 0)\n", encoding="utf-8")
         fake = self.ollama(["qwen3:8b"], [tool_call("run_python", path="a.py")] * 3 + [say("It doesn't work yet.")])

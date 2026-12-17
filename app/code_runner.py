@@ -243,8 +243,19 @@ _BUILD = re.compile(
     r"|\b(run_python|run_tests|workspace)\b")
 
 
+# "Change the price in shop.py" is a coding job too, in either order and however
+# far apart the words are. Questions about a file are not.
+_PY_FILE = re.compile(r"(?i)\b[\w-]+\.py\b")
+_CHANGE = re.compile(r"(?i)\b(change|changes|update|edit|add|remove|delete|rename|replace|set|move|correct|improve|"
+                     r"write|build|make|create|implement|fix|debug|refactor|test|run)\b")
+_QUESTION = re.compile(r"(?i)^\s*(what|why|how|who|when|where|which|is|are|does|do|did|explain|describe|tell me)\b")
+
+
 def is_build_request(text: str) -> bool:
-    return bool(_BUILD.search(str(text or "")))
+    text = str(text or "")
+    if _BUILD.search(text):
+        return True
+    return bool(_PY_FILE.search(text) and _CHANGE.search(text) and not _QUESTION.search(text))
 
 
 # --- Build-turn enforcement -------------------------------------------------
