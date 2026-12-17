@@ -119,6 +119,29 @@ class WorkspaceFileTests(Case):
         self.assertEqual((self.ws / "a.py").read_bytes(), original.encode())
         self.assertEqual(self.use("workspace_edit", path="a.py", old_text="= 1", new_text="= 2", replace_all=True)["result"]["places_changed"], 2)
 
+    def test_one_of_many_identical_places_can_be_changed(self):
+        source = "".join(f"def move_{i}(hp):\n    hp = max(0, hp)\n    return hp\n\n" for i in range(150))
+        (self.ws / "moves.py").write_bytes(source.encode())
+        edit = {"path": "moves.py", "old_text": "    return hp\n", "new_text": "    return hp * 2\n"}
+        refused = self.use("workspace_edit", **edit)["error"]
+        self.assertIn("appears 150 times, at lines 3 (in move_0), 7 (in move_1)", refused)
+        self.assertIn("near_line", refused)
+        self.assertEqual(self.use("workspace_edit", near_line=389, **edit)["result"]["places_changed"], 1)
+        expected = source.split("\n")
+        expected[390] = "    return hp * 2"
+        self.assertEqual((self.ws / "moves.py").read_text(encoding="utf-8").split("\n"), expected)
+        self.assertEqual(expected[388], "def move_97(hp):")
+        (self.ws / "moves.py").write_bytes(source.encode())
+        self.assertTrue(self.use("workspace_edit", near_line=391, **edit)["ok"])
+        self.assertEqual((self.ws / "moves.py").read_text(encoding="utf-8").split("\n"), expected)
+        self.assertFalse(self.use("workspace_edit", near_line=5000, **edit)["ok"])
+
+    def test_losing_a_function_is_pointed_out(self):
+        (self.ws / "saves.py").write_text("def save(p):\n    return p\n\n\ndef load(p):\n    return p\n", encoding="utf-8")
+        result = self.use("workspace_write", path="saves.py", content="def load(p):\n    return 1\n\n\ndef upgrade(s):\n    return s\n")["result"]
+        self.assertEqual(result["no_longer_in_file"], ["save"])
+        self.assertNotIn("warning", self.use("workspace_edit", path="saves.py", old_text="return 1", new_text="return 2")["result"])
+
     def test_spaces_at_line_ends_do_not_block_an_edit(self):
         (self.ws / "a.py").write_bytes(b"def f():   \n    return 1\n")
         self.assertTrue(self.use("workspace_edit", path="a.py", old_text="def f():\n    return 1\n", new_text="def f():\n    return 2\n")["ok"])
@@ -203,6 +226,19 @@ class BuildLoopTests(Case):
         steps = [tool_call("run_python", path="a.py"), tool_call("workspace_edit", path="a.py", old_text="print('one')", new_text="boom("), say("Done and working.")]
         fake = self.ollama(["qwen3:8b"], steps)
         self.assertIn("this isn't finished", self.build(OllamaClient(fake.url, "qwen3:8b", LOG)))
+
+    def test_wide_changes_and_lost_functions_are_told_to_the_user(self):
+        (self.ws / "a.py").write_text("def save():\n    pass\n\n\n" + "x = 1\n" * 12, encoding="utf-8")
+        steps = [tool_call("workspace_edit", path="a.py", old_text="x = 1", new_text="x = 2", replace_all=True),
+                 tool_call("workspace_edit", path="a.py", old_text="def save():\n    pass\n", new_text="y = 1\n"),
+                 tool_call("run_python", path="a.py"), say("I changed one line.")]
+        fake = self.ollama(["qwen3:8b"], steps)
+        self.assertEqual(self.build(OllamaClient(fake.url, "qwen3:8b", LOG)), "I changed one line.\n\n**Worth checking:** "
+                         "one edit changed 12 places in `a.py`; `a.py` no longer contains `save`.")
+        steps = [tool_call("workspace_write", path="a.py", content="z = 1\n"), tool_call("workspace_write", path="b.py", content="def keep():\n    pass\n"),
+                 tool_call("workspace_write", path="b.py", content="z = 1\n"), tool_call("workspace_edit", path="b.py", old_text="z = 1", new_text="def keep():\n    pass"),
+                 tool_call("run_python", path="b.py"), say("Done.")]
+        self.assertEqual(self.build(OllamaClient(self.ollama(["qwen3:8b"], steps).url, "qwen3:8b", LOG)), "Done.")
 
     def test_one_garbled_request_does_not_end_the_job(self):
         garbled = "error parsing tool call: raw='{\"path\"' err=unexpected end of JSON input"

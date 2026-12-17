@@ -515,7 +515,8 @@ class ChatBackend:
             except Exception as e:
                 self.logger.warning("Closing code check failed | turn_id=%s error=%r", turn_id, e)
                 outcome = ""
-            return answer.rstrip() + "\n\n" + outcome if outcome else answer
+            notes = [note for note in (outcome, recorder.side_effects()) if note]
+            return "\n\n".join([answer.rstrip(), *notes]) if notes else answer
         self.logger.info("Build turn still without a code run; XemAi runs the reply's code | turn_id=%s", turn_id)
         try:
             report = code_runner.run_reply_code(tools.workspace, [answer, first])

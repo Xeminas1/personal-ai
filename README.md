@@ -4,7 +4,7 @@
 
 ## Current development / unreleased patch notes — 2026-10-12
 
-**Latest app release: XemAi v0.9.71 (see Releases below).** The draft entries below describe GitHub work **not included in any release or installed app**; v0.9.58 contains only changes already merged to `main`. For the verified full handoff, read [Bridge weight training: GPT/Codex handoff](docs/BRIDGE_WEIGHT_TRAINING_HANDOFF.md), followed by the latest public [issue #61](https://github.com/Xeminas1/personal-ai/issues/61) and open draft PRs.
+**Latest app release: XemAi v0.9.72 (see Releases below).** The draft entries below describe GitHub work **not included in any release or installed app**; v0.9.58 contains only changes already merged to `main`. For the verified full handoff, read [Bridge weight training: GPT/Codex handoff](docs/BRIDGE_WEIGHT_TRAINING_HANDOFF.md), followed by the latest public [issue #61](https://github.com/Xeminas1/personal-ai/issues/61) and open draft PRs.
 
 - **[Draft #64: owner-written standalone examples](https://github.com/Xeminas1/personal-ai/pull/64).** Fixes a 1,800-character archived bridge input vs. 1,600-character training review limit. Proposes an explicitly owner-written replacement question AND corrected answer tied to the original candidate and a fresh approval code. Synthetic Windows and Linux regression tests passed at the last code head; final version/release work **blocked**, unmerged, not installed. Existing approved examples remain unchanged.
 - **[Draft #65: private ChatGPT-proposal inbox research](https://github.com/Xeminas1/personal-ai/pull/65).** A GitHub-connected assistant can already access and respond within the owner-authorised separate private bridge, avoiding manual conversation relay. Early opt-in inbox source is **incomplete, untested, unmerged**; additional connection/polling work was blocked by platform safety checks. A separate private proposal issue exists, but nothing is automatically imported, approved, exported, trained or deployed. Do not circumvent those blocked operations.
@@ -12,6 +12,15 @@
 - **Review/release requirements:** Keep drafts separate; never expose private dialogue or model inputs in this public repository. Verify exact final-head Windows/Linux checks, authoritative release history, version and complete frozen SHA-256 manifest *before* announcing a new app release. Release-history and private-inbox updates encountered tool safety blocks. Do not bypass them via alternate tools or release routes.
 
 ## Releases
+
+## v0.9.72 — Better at coding jobs
+
+- **Coding model:** build requests use `gpt-oss:20b` on the computer that answers, if it is installed. Everyday chat, memory and reviews keep the everyday model. Nothing is downloaded. Set `"coding_model": "off"` (or another installed model's name) in `config.json` to change it. If the coding model fails, the same computer's everyday model does the job.
+- **New tools:** `workspace_search` finds text across files; `workspace_edit` changes part of a file and leaves the rest alone; `workspace_read` can read chosen lines. Rewriting a long file down to a fraction of its size is refused unless the user asked for it, and Python that can't run is reported as soon as it is saved.
+- **Endings:** builds get 30 tool steps. Running out now ends in an answer, not a blank reply. If the last run failed, XemAi adds the real result; if files changed after the last run, it runs them again. Replies also say when one edit changed ten or more places or a function disappeared.
+- A tool request with broken JSON is retried instead of ending the job. "Change the price in shop.py" now counts as a build request.
+- **Measured on the owner's PC** (invented Python jobs, hidden tests, two tries each): on the ten jobs used to find these problems, 16 of 20 passed, against 7 of 20 for v0.9.71 with qwen3:8b and 12 of 20 for v0.9.71 with gpt-oss:20b. On six jobs it had not been tuned on, 12 of 12 against 5 of 12 and 7 of 12. The `near_line` option, lost-function warning and wide-change note were added after that run and are covered by automated tests only.
+- Chats, memories, credentials, `config.json` and hybrid pairing are preserved by the updater.
 
 ## v0.9.71 — Build requests must actually run
 

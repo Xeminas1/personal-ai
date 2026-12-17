@@ -744,7 +744,8 @@ class ToolRegistry:
                             "path": {"type": "string", "description": "Relative path inside workspace"},
                             "old_text": {"type": "string", "description": "The exact current text to replace, copied from the file, with enough lines to match one place"},
                             "new_text": {"type": "string", "description": "The text to put there instead"},
-                            "replace_all": {"type": "boolean", "description": "Change every match, not just one"}
+                            "near_line": {"type": "integer", "description": "When old_text appears more than once: the line number of the one to change"},
+                            "replace_all": {"type": "boolean", "description": "Change every match. Only when the user wants every place changed"}
                         },
                         "required": ["path", "old_text", "new_text"],
                     },
@@ -902,6 +903,7 @@ class ToolRegistry:
                 result = self.workspace_edit(
                     str(args.get("path", "")), str(args.get("old_text", "")),
                     str(args.get("new_text", "")), args.get("replace_all") is True,
+                    args.get("near_line"),
                 )
             elif name in {"run_python", "run_tests"} and self.code_runner_enabled:
                 try:
@@ -1322,8 +1324,13 @@ class ToolRegistry:
         return {"path": self._workspace_name(target),
                 **workspace_files.read_part(text, start_line, end_line, max_chars)}
 
-    def _written(self, target: Path, text: str, **details):
+    def _written(self, target: Path, text: str, before: str = "", **details):
         result = {"path": self._workspace_name(target), **details}
+        lost = workspace_files.lost_names(target.name, before, text)
+        if lost:
+            result["no_longer_in_file"] = lost[:20]
+            result["warning"] = ("These functions or classes were in the file and are now gone. "
+                                 "Put them back unless the user asked for them to be removed or renamed.")
         problem = workspace_files.syntax_problem(target.name, text)
         if problem:
             result["python_syntax_error"] = problem + ". The file was saved but can't run until this is fixed."
@@ -1333,14 +1340,15 @@ class ToolRegistry:
         target = self._safe_workspace_path(path)
         if target == self.workspace:
             raise ToolError("A file path is required.")
-        if target.is_file() and not overwrite and target.stat().st_size <= 5_000_000:
-            problem = workspace_files.shrink_problem(
-                target.read_text(encoding="utf-8", errors="replace"), content)
+        before = ""
+        if target.is_file() and target.stat().st_size <= 5_000_000:
+            before = target.read_text(encoding="utf-8", errors="replace")
+            problem = "" if overwrite else workspace_files.shrink_problem(before, content)
             if problem:
                 raise ToolError(problem)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-        return self._written(target, content, chars_written=len(content))
+        return self._written(target, content, before, chars_written=len(content))
 
     def workspace_search(self, text: str, path: str = "."):
         target = self._safe_workspace_path(path)
@@ -1348,7 +1356,7 @@ class ToolRegistry:
             raise ToolError("Path does not exist.")
         return workspace_files.search(self.workspace, target, text)
 
-    def workspace_edit(self, path: str, old_text: str, new_text: str, replace_all: bool = False):
+    def workspace_edit(self, path: str, old_text: str, new_text: str, replace_all: bool = False, near_line=None):
         target = self._workspace_file(path)
         # Strict decoding: rewriting a file with undecodable bytes would damage it.
         try:
@@ -1356,6 +1364,6 @@ class ToolRegistry:
                 before = handle.read()
         except UnicodeDecodeError as e:
             raise ToolError("This file isn't UTF-8 text, so it can't be edited safely.") from e
-        after, changed = workspace_files.apply_edit(before, old_text, new_text, replace_all)
+        after, changed = workspace_files.apply_edit(before, old_text, new_text, replace_all, near_line)
         workspace_files.write_text(target, after)
-        return self._written(target, after, places_changed=changed)
+        return self._written(target, after, before, places_changed=changed)

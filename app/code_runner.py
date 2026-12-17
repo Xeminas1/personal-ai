@@ -266,6 +266,7 @@ def is_build_request(text: str) -> bool:
 
 RUN_TOOLS = {"run_python", "run_tests"}
 CHANGE_TOOLS = {"workspace_write", "workspace_edit"}
+MASS_EDIT = 10  # places changed by one edit before the user is told
 
 BUILD_INSTRUCTIONS = (
     "BUILD WORKSPACE: You can create and run Python here. Work like this: "
@@ -305,6 +306,8 @@ class RunRecorder:
         self.ran = False
         self.changed = False  # files changed since the last run
         self.last_run = None  # (tool, arguments, result) of the last run
+        self.lost: dict[str, list[str]] = {}  # file -> functions that disappeared and haven't come back
+        self.mass_edits: dict[str, int] = {}  # file -> places changed by one replace-all
 
     def definitions(self):
         return self._inner.definitions()
@@ -314,9 +317,28 @@ class RunRecorder:
         if name in RUN_TOOLS:
             self.ran = True
             self.last_run, self.changed = (name, dict(arguments or {}), self._parse(result)), False
-        elif name in CHANGE_TOOLS and self._parse(result) is not None:
-            self.changed = True
+        elif name in CHANGE_TOOLS:
+            done = self._parse(result)
+            if isinstance(done, dict):
+                self.changed = True
+                self._note_change(done, str((arguments or {}).get("new_text") or (arguments or {}).get("content") or ""))
         return result
+
+    def _note_change(self, done, added):
+        path = str(done.get("path") or "")
+        back = set(re.findall(r"^(?:async[ \t]+def|def|class)[ \t]+(\w+)", added, re.M))
+        missing = [n for n in self.lost.pop(path, []) if n not in back] + list(done.get("no_longer_in_file") or [])
+        if missing:
+            self.lost[path] = list(dict.fromkeys(missing))
+        places = done.get("places_changed")
+        if isinstance(places, int) and places >= MASS_EDIT:
+            self.mass_edits[path] = max(places, self.mass_edits.get(path, 0))
+
+    def side_effects(self) -> str:
+        """Plain facts about wide changes, so a reply can't present them as a small edit."""
+        facts = [f"one edit changed {count} places in `{path}`" for path, count in self.mass_edits.items()]
+        facts += [f"`{path}` no longer contains {', '.join(f'`{n}`' for n in names[:10])}" for path, names in self.lost.items()]
+        return "**Worth checking:** " + "; ".join(facts) + "." if facts else ""
 
     @staticmethod
     def _parse(result):

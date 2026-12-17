@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import difflib
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -79,8 +80,33 @@ def read_part(text: str, start_line: int | None, end_line: int | None, max_chars
     return result
 
 
+_TOP_LEVEL = re.compile(r"^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_]\w*)", re.M)
+_ANY_LEVEL = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_]\w*)")
+
+
+def top_level_names(name: str, text: str) -> list[str]:
+    """Functions and classes in a Python file. Text-based, so it also works while the file is broken."""
+    return list(dict.fromkeys(_TOP_LEVEL.findall(text))) if str(name).lower().endswith(".py") else []
+
+
+def lost_names(name: str, before: str, after: str) -> list[str]:
+    kept = set(top_level_names(name, after))
+    return [item for item in top_level_names(name, before) if item not in kept]
+
+
 def _count(text: str, part: str) -> int:
     return text.count(part) if part else 0
+
+
+def _places(text: str, part: str) -> list[tuple[int, int, str]]:
+    """(position, line number, enclosing function) of each match."""
+    lines, found, at = text.split("\n"), [], text.find(part)
+    while at >= 0:
+        number = text.count("\n", 0, at) + 1
+        owner = next((m.group(1) for line in reversed(lines[:number]) if (m := _ANY_LEVEL.match(line))), "")
+        found.append((at, number, owner))
+        at = text.find(part, at + len(part))
+    return found
 
 
 def _loose_match(text: str, old: str) -> str:
@@ -110,8 +136,13 @@ def _hint(text: str, old: str) -> str:
     return f" The closest place is line {number}:\n{shown}"
 
 
-def apply_edit(text: str, old: str, new: str, replace_all: bool = False) -> tuple[str, int]:
-    """Replace `old` with `new`, refusing anything ambiguous. Keeps the file's line endings."""
+def apply_edit(text: str, old: str, new: str, replace_all: bool = False,
+               near_line: int | None = None) -> tuple[str, int]:
+    """Replace `old` with `new`, refusing anything ambiguous. Keeps the file's line endings.
+
+    `near_line` picks one of several matches: the one containing that line, else the
+    nearest, but only within 15 lines so a wrong number can't change the wrong place.
+    """
     crlf = "\r\n" in text and "\n" not in text.replace("\r\n", "")
     body = text.replace("\r\n", "\n") if crlf else text
     old, new = (part.replace("\r\n", "\n") if crlf else part for part in (str(old), str(new)))
@@ -126,10 +157,29 @@ def apply_edit(text: str, old: str, new: str, replace_all: bool = False) -> tupl
             raise EditError("old_text was not found in the file. Read that part again and copy it exactly,"
                             " including the spaces at the start of lines." + _hint(body, old))
         old, found = loose, _count(body, loose)
-    if found > 1 and not replace_all:
-        raise EditError(f"old_text appears {found} times. Include more of the surrounding lines so it matches one"
-                        " place, or set replace_all to true to change every one.")
-    result = body.replace(old, new) if replace_all else body.replace(old, new, 1)
+    at = body.find(old)
+    if found > 1 and near_line:
+        line, span = int(near_line), old.rstrip("\n").count("\n")
+
+        def distance(place):
+            return max(place[1] - line, line - (place[1] + span), 0)
+
+        places, lines = _places(body, old), body.split("\n")
+        if 1 <= line <= len(lines) and _ANY_LEVEL.match(lines[line - 1]):
+            # A def line means "inside this function", never the one above it.
+            places = [place for place in places if place[1] + span >= line] or places
+        places.sort(key=distance)
+        if distance(places[0]) > 15 or (len(places) > 1 and distance(places[0]) == distance(places[1])):
+            raise EditError(f"Line {line} doesn't point clearly at one match. The nearest is at line {places[0][1]}.")
+        at, replace_all = places[0][0], False
+    elif found > 1 and not replace_all:
+        shown = ", ".join(f"{number}" + (f" (in {owner})" if owner else "")
+                          for _, number, owner in _places(body, old)[:8])
+        raise EditError(f"old_text appears {found} times, at lines {shown}{', ...' if found > 8 else ''}. Nothing was"
+                        " changed. To change one place, send this again with near_line set to its line number, or"
+                        " start old_text from the def line above it. Use replace_all only if the user asked for"
+                        f" all {found} places to change.")
+    result = body.replace(old, new) if replace_all else body[:at] + new + body[at + len(old):]
     return (result.replace("\n", "\r\n") if crlf else result), (found if replace_all else 1)
 
 
